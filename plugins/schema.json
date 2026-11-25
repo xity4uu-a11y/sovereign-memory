@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/xity4uu-a11y/sovereign-memory/plugins/schema.json",
+  "title": "Sovereign Memory Plugin Manifest",
+  "description": "Strict local-first manifest schema for Sovereign Memory OCR engines, AI adapters, ingestors, and sync connectors.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "version",
+    "category",
+    "description",
+    "author",
+    "license",
+    "min_core_version",
+    "privacy",
+    "runtime",
+    "capabilities"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{2,63}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 80
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "category": {
+      "type": "string",
+      "enum": ["ocr_engine", "ai_adapter", "ingestor", "sync_connector"]
+    },
+    "description": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 400
+    },
+    "author": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 80
+    },
+    "license": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 40
+    },
+    "min_core_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["local_only", "network_access", "pii_scrub_required"],
+      "properties": {
+        "local_only": {
+          "const": true
+        },
+        "network_access": {
+          "type": "string",
+          "enum": ["none", "loopback_only"]
+        },
+        "pii_scrub_required": {
+          "const": true
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "entrypoint", "command"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["native_binary", "http_loopback", "wasm_sandbox", "filesystem_watcher"]
+        },
+        "entrypoint": {
+          "type": "string",
+          "minLength": 1
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "default_endpoint": {
+          "type": "string"
+        }
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 2
+      }
+    },
+    "config_defaults": {
+      "type": "object"
+    }
+  }
+}

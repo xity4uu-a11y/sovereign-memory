@@ -1,0 +1,26 @@
+{
+  "id": "tesseract-local-ocr",
+  "name": "Tesseract Local OCR Engine",
+  "version": "1.0.0",
+  "category": "ocr_engine",
+  "description": "Offline CPU optical character recognition using local Tesseract LSTM models with single-block layout mode (--psm 6) and zero cloud calls.",
+  "author": "Sovereign Memory Core",
+  "license": "MIT",
+  "min_core_version": "1.0.0",
+  "privacy": {
+    "local_only": true,
+    "network_access": "none",
+    "pii_scrub_required": true
+  },
+  "runtime": {
+    "type": "native_binary",
+    "entrypoint": "tesseract",
+    "command": ["tesseract", "{image_path}", "stdout", "--psm", "6", "-l", "{lang}"]
+  },
+  "capabilities": ["screen_ocr", "multilingual_lstm", "offline_cpu"],
+  "config_defaults": {
+    "lang": "eng",
+    "psm": 6,
+    "dhash_threshold": 4
+  }
+}

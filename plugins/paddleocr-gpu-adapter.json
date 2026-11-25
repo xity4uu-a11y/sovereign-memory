@@ -1,0 +1,26 @@
+{
+  "id": "paddleocr-gpu-adapter",
+  "name": "PaddleOCR Local GPU Adapter",
+  "version": "1.0.0",
+  "category": "ocr_engine",
+  "description": "High-accuracy local ONNX/CUDA/Metal OCR pipeline wrapping PaddleOCR v4 detection and recognition models for dense code editors and terminals.",
+  "author": "Sovereign Memory Community",
+  "license": "Apache-2.0",
+  "min_core_version": "1.0.0",
+  "privacy": {
+    "local_only": true,
+    "network_access": "none",
+    "pii_scrub_required": true
+  },
+  "runtime": {
+    "type": "native_binary",
+    "entrypoint": "paddleocr-bridge",
+    "command": ["paddleocr-bridge", "--input", "{image_path}", "--format", "json", "--offline"]
+  },
+  "capabilities": ["screen_ocr", "code_font_optimized", "gpu_acceleration", "layout_blocks"],
+  "config_defaults": {
+    "use_gpu": true,
+    "det_limit_side_len": 1280,
+    "lang": "en"
+  }
+}

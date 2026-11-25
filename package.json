@@ -1,0 +1,31 @@
+{
+  "name": "create-sovereign-memory",
+  "version": "1.0.0",
+  "description": "1-click local initializer for Sovereign Memory — encrypted, zero-cloud digital memory and timeline search.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "create-sovereign-memory": "./bin/create-sovereign-memory.mjs"
+  },
+  "scripts": {
+    "validate:plugins": "node scripts/validate-plugins.mjs",
+    "init:dry-run": "node bin/create-sovereign-memory.mjs --dry-run"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xity4uu-a11y/sovereign-memory.git"
+  },
+  "keywords": [
+    "sovereign-memory",
+    "local-first",
+    "encrypted",
+    "recall-alternative",
+    "rewind-alternative",
+    "privacy",
+    "ollama",
+    "sqlite-vec"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

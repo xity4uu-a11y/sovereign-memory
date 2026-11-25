@@ -1,0 +1,25 @@
+{
+  "id": "git-code-evolution-parser",
+  "name": "Git Code Evolution Parser",
+  "version": "1.0.0",
+  "category": "ingestor",
+  "description": "Indexes local git commit messages, touched files, and function-level diff summaries so you can recall every iteration of code you authored.",
+  "author": "Sovereign Memory Core",
+  "license": "MIT",
+  "min_core_version": "1.0.0",
+  "privacy": {
+    "local_only": true,
+    "network_access": "none",
+    "pii_scrub_required": true
+  },
+  "runtime": {
+    "type": "native_binary",
+    "entrypoint": "git",
+    "command": ["git", "-C", "{repo_path}", "log", "--stat", "--name-status"]
+  },
+  "capabilities": ["git_commit", "code_diff", "function_history"],
+  "config_defaults": {
+    "max_commits": 250,
+    "include_merge_commits": false
+  }
+}

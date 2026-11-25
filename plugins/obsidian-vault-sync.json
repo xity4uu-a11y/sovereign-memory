@@ -1,0 +1,25 @@
+{
+  "id": "obsidian-vault-sync",
+  "name": "Obsidian Local Vault Sync",
+  "version": "1.0.0",
+  "category": "sync_connector",
+  "description": "Watches local Obsidian markdown folders on disk, parsing YAML frontmatter, wikilinks, and section headings into the encrypted .smem index.",
+  "author": "Sovereign Memory Community",
+  "license": "MIT",
+  "min_core_version": "1.0.0",
+  "privacy": {
+    "local_only": true,
+    "network_access": "none",
+    "pii_scrub_required": true
+  },
+  "runtime": {
+    "type": "filesystem_watcher",
+    "entrypoint": "obsidian-watcher",
+    "command": ["sovereign-memory", "ingest", "{vault_dir}", "--type", "document"]
+  },
+  "capabilities": ["document", "markdown_frontmatter", "wikilink_graph"],
+  "config_defaults": {
+    "extensions": [".md"],
+    "ignore_dirs": [".obsidian", ".trash"]
+  }
+}

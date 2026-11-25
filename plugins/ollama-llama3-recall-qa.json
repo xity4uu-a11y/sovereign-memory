@@ -1,0 +1,27 @@
+{
+  "id": "ollama-llama3-recall-qa",
+  "name": "Ollama Llama 3 Local Recall Q&A",
+  "version": "1.0.0",
+  "category": "ai_adapter",
+  "description": "Strictly loopback-bound Ollama adapter answering natural-language memory queries grounded in top-K retrieved vault citations with zero external egress.",
+  "author": "Sovereign Memory Core",
+  "license": "MIT",
+  "min_core_version": "1.0.0",
+  "privacy": {
+    "local_only": true,
+    "network_access": "loopback_only",
+    "pii_scrub_required": true
+  },
+  "runtime": {
+    "type": "http_loopback",
+    "entrypoint": "/api/generate",
+    "command": ["ollama", "serve"],
+    "default_endpoint": "http://127.0.0.1:11434"
+  },
+  "capabilities": ["grounded_qa", "citation_provenance", "temporal_synthesis"],
+  "config_defaults": {
+    "model": "llama3.2",
+    "temperature": 0.1,
+    "top_k_context": 6
+  }
+}
