@@ -1,6 +1,32 @@
 # Contributing to Sovereign Memory
 
-We welcome contributions across local OCR engines, on-device AI model adapters, file-format parsers, sync connectors, security audits, and UI refinements.
+We welcome contributions across local OCR engines, native OS capture backends, browser importers, on-device AI model adapters, file-format parsers, encrypted peer-to-peer sync, security audits, and minimalist UI refinements.
+
+**Co-Maintainer Path:** Sovereign Memory is built as a long-term open-source alternative to closed surveillance recall tools. Active contributors who consistently ship high-quality, privacy-respecting pull requests and participate in code reviews are explicitly invited to join as project co-maintainers.
+
+---
+
+## High-Impact Community Contribution Areas
+
+If you want to make an immediate impact, we are actively looking for contributors to collaborate on:
+
+1. **Multi-Language OCR Presets (`ocr`):**
+   - Tested Tesseract and PaddleOCR language configurations and normalization rules for **Arabic (`ara`), Urdu (`urd`), CJK (`chi_sim`, `chi_tra`, `jpn`, `kor`), Devanagari (`hin`), Cyrillic (`rus`, `ukr`), and European packs (`fra`, `deu`, `spa`, `por`, `ita`, `tur`)**.
+   - Right-to-left (RTL) text normalization and multilingual tokenizer tests in `crates/sovereign-core/src/index.rs`.
+2. **Native OS Screen Capture Bridges (`platform`):**
+   - **Windows:** Native Windows Graphics Capture (`WinRT` / DXGI) backend replacing PowerShell GDI bitmap snapshots for lower CPU overhead and multi-monitor support.
+   - **macOS:** Native `ScreenCaptureKit` bridge with clean Screen Recording permission handling.
+   - **Linux Wayland:** Native `xdg-desktop-portal` + PipeWire screen capture and active-window protocol support alongside `grim`/`scrot`.
+3. **Browser History and Tab Extensions (`ingestor`):**
+   - Read-only local importers for **Firefox (`places.sqlite`)**, **Chrome / Brave / Edge (`History` SQLite)**, and privacy-first browser extensions that push active non-private tab context over `127.0.0.1:8742` with explicit Incognito/Private Window blocking.
+4. **Encrypted Peer-to-Peer Mobile Companion Sync (`roadmap`):**
+   - Zero-cloud LAN / peer-to-peer encrypted `.smem` delta sync design and mobile companion clients (iOS / Android) where encryption keys never leave user-controlled devices.
+5. **Independent Cryptographic & Privacy Audits (`security`):**
+   - Peer review and fuzzing of `crates/sovereign-core/src/crypto.rs`, `privacy.rs`, and `ingestors.rs` (`extract_pdf_text`). See [SECURITY.md](SECURITY.md).
+
+Check the open `good first issue` and `roadmap` labels in [GitHub Issues](https://github.com/xity4uu-a11y/sovereign-memory/issues) to claim a task or discuss designs in [GitHub Discussions](https://github.com/xity4uu-a11y/sovereign-memory/discussions).
+
+---
 
 ## Non-Negotiable Privacy & Security Contract
 
@@ -8,9 +34,9 @@ Every pull request and community plugin MUST uphold these invariants:
 
 1. **Zero Cloud Egress:** No telemetry, analytics, crash reporting, update pings, or remote API calls. Network listeners and AI adapters must bind strictly to loopback (`127.0.0.1`, `localhost`, or `[::1]`).
 2. **Encrypted at Rest Only:** Plaintext SQLite or JSON memory stores must never be persisted automatically to disk. All persistent memories belong inside the authenticated `.smem` envelope (`Argon2id` + `AES-256-GCM` + header AAD).
-3. **Pre-Index Privacy Filtering:** Every new ingestor or capture adapter must route candidates through `PrivacyGuard::should_exclude()` and `PrivacyGuard::scrub_text()` before indexing.
+3. **Pre-Index Privacy Filtering:** Every new ingestor or capture adapter must check `PrivacyGuard::should_exclude()` before capturing pixels or indexing files, and pass candidate text through `PrivacyGuard::scrub_text()` before writing to the vault.
 4. **Explicit Consent for Audio:** Any audio or transcript parser must invoke `PrivacyGuard::require_audio_consent()`.
-5. **Pure-Rust Core:** Avoid introducing C/OpenSSL link dependencies into `crates/sovereign-core` so cross-platform single-binary builds remain reproducible and auditable.
+5. **Pure-Rust Core:** Avoid introducing heavy C/OpenSSL link dependencies into `crates/sovereign-core` so cross-platform single-binary builds remain reproducible and auditable.
 
 ---
 
