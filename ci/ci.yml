@@ -1,0 +1,51 @@
+# Portable CI Pipeline Definition (copy to .github/workflows/ci.yml to enable GitHub Actions)
+name: Sovereign Memory CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust-core:
+    name: Rust Core (Test + Clippy + Release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Run unit and integration tests
+        run: cargo test -p sovereign-core -- --nocapture
+      - name: Run clippy with strict warnings
+        run: cargo clippy -p sovereign-core --all-targets -- -D warnings
+      - name: Build release binary
+        run: cargo build --release -p sovereign-core
+      - name: Validate community plugins via native binary
+        run: ./target/release/sovereign-memory validate-plugins --dir ./plugins
+
+  ui-and-plugins:
+    name: React UI + Plugin Schema Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate plugin manifests
+        run: node scripts/validate-plugins.mjs
+      - name: Smoke test Node initializer
+        run: node bin/create-sovereign-memory.mjs --dry-run
+      - name: Install UI dependencies
+        working-directory: ui
+        run: npm ci || npm install
+      - name: Typecheck UI
+        working-directory: ui
+        run: npm run typecheck
+      - name: Run Vitest unit suite
+        working-directory: ui
+        run: npm test
+      - name: Build production UI bundle
+        working-directory: ui
+        run: npm run build

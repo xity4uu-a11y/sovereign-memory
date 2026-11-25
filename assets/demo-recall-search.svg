@@ -1,0 +1,216 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="580" viewBox="0 0 1080 580" role="img" aria-label="Sovereign Memory 15-second animated pipeline demo: Capture with dHash deduplication, Local OCR and PII scrubbing, AES-256-GCM Encrypted Index, and Natural Language Memory Recall">
+  <defs>
+    <style>
+      .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif; }
+      @keyframes stage1Highlight {
+        0%, 22% { stroke: #E5E7EB; fill: #181C24; }
+        25%, 100% { stroke: #252A34; fill: #12151B; }
+      }
+      @keyframes stage2Highlight {
+        0%, 22% { stroke: #252A34; fill: #12151B; }
+        25%, 47% { stroke: #E5E7EB; fill: #181C24; }
+        50%, 100% { stroke: #252A34; fill: #12151B; }
+      }
+      @keyframes stage3Highlight {
+        0%, 47% { stroke: #252A34; fill: #12151B; }
+        50%, 71% { stroke: #E5E7EB; fill: #181C24; }
+        74%, 100% { stroke: #252A34; fill: #12151B; }
+      }
+      @keyframes stage4Highlight {
+        0%, 71% { stroke: #252A34; fill: #12151B; }
+        74%, 98% { stroke: #4B9B76; fill: #151E1A; }
+        100% { stroke: #252A34; fill: #12151B; }
+      }
+      @keyframes panel1 {
+        0%, 22% { opacity: 1; }
+        24%, 100% { opacity: 0; }
+      }
+      @keyframes panel2 {
+        0%, 23% { opacity: 0; }
+        25%, 47% { opacity: 1; }
+        49%, 100% { opacity: 0; }
+      }
+      @keyframes panel3 {
+        0%, 48% { opacity: 0; }
+        50%, 71% { opacity: 1; }
+        73%, 100% { opacity: 0; }
+      }
+      @keyframes panel4 {
+        0%, 72% { opacity: 0; }
+        74%, 99% { opacity: 1; }
+        100% { opacity: 0; }
+      }
+      @keyframes resultReveal {
+        0%, 81% { opacity: 0; transform: translateY(6px); }
+        84%, 98% { opacity: 1; transform: translateY(0); }
+        100% { opacity: 0; }
+      }
+      @keyframes progressFill {
+        0% { width: 0px; }
+        100% { width: 1008px; }
+      }
+      .s1 { animation: stage1Highlight 15s infinite; }
+      .s2 { animation: stage2Highlight 15s infinite; }
+      .s3 { animation: stage3Highlight 15s infinite; }
+      .s4 { animation: stage4Highlight 15s infinite; }
+      .p1 { animation: panel1 15s infinite; }
+      .p2 { animation: panel2 15s infinite; }
+      .p3 { animation: panel3 15s infinite; }
+      .p4 { animation: panel4 15s infinite; }
+      .res { animation: resultReveal 15s infinite; }
+      .prog { animation: progressFill 15s linear infinite; }
+    </style>
+  </defs>
+
+  <!-- Window chrome -->
+  <rect width="1080" height="580" rx="14" fill="#0B0C0E" stroke="#252A34" stroke-width="1"/>
+  <rect x="0" y="0" width="1080" height="44" rx="14" fill="#12151B"/>
+  <rect x="0" y="30" width="1080" height="14" fill="#12151B"/>
+  <line x1="0" y1="44" x2="1080" y2="44" stroke="#222732" stroke-width="1"/>
+
+  <circle cx="24" cy="22" r="5" fill="#2E3440"/>
+  <circle cx="42" cy="22" r="5" fill="#2E3440"/>
+  <circle cx="60" cy="22" r="5" fill="#2E3440"/>
+  <text x="86" y="26" fill="#D1D5DB" class="sans" font-size="13" font-weight="500">Sovereign Memory Studio</text>
+  <text x="258" y="26" fill="#6B7280" class="mono" font-size="11">vault.smem  |  127.0.0.1:8742</text>
+
+  <rect x="868" y="11" width="188" height="22" rx="4" fill="#17241E" stroke="#2B4B3C" stroke-width="1"/>
+  <circle cx="881" cy="22" r="3.5" fill="#4B9B76"/>
+  <text x="893" y="26" fill="#89C9A8" class="mono" font-size="10.5">0 BYTES SENT TO CLOUD</text>
+
+  <!-- 4-Stage Pipeline Stepper -->
+  <g transform="translate(36, 66)">
+    <rect class="s1" x="0" y="0" width="234" height="62" rx="8" stroke-width="1.2"/>
+    <text x="14" y="23" fill="#8B94A3" class="mono" font-size="10">STAGE 01  (0.0s - 3.5s)</text>
+    <text x="14" y="45" fill="#F3F4F6" class="sans" font-size="13.5" font-weight="500">Screen Capture (dHash)</text>
+
+    <path d="M242 31 L254 31" stroke="#3B4252" stroke-width="1.4"/>
+
+    <rect class="s2" x="258" y="0" width="234" height="62" rx="8" stroke-width="1.2"/>
+    <text x="272" y="23" fill="#8B94A3" class="mono" font-size="10">STAGE 02  (3.5s - 7.0s)</text>
+    <text x="272" y="45" fill="#F3F4F6" class="sans" font-size="13.5" font-weight="500">Local OCR + PII Scrub</text>
+
+    <path d="M500 31 L512 31" stroke="#3B4252" stroke-width="1.4"/>
+
+    <rect class="s3" x="516" y="0" width="234" height="62" rx="8" stroke-width="1.2"/>
+    <text x="530" y="23" fill="#8B94A3" class="mono" font-size="10">STAGE 03  (7.0s - 10.5s)</text>
+    <text x="530" y="45" fill="#F3F4F6" class="sans" font-size="13.5" font-weight="500">AES-256-GCM Index</text>
+
+    <path d="M758 31 L770 31" stroke="#3B4252" stroke-width="1.4"/>
+
+    <rect class="s4" x="774" y="0" width="234" height="62" rx="8" stroke-width="1.2"/>
+    <text x="788" y="23" fill="#8B94A3" class="mono" font-size="10">STAGE 04  (10.5s - 15.0s)</text>
+    <text x="788" y="45" fill="#F3F4F6" class="sans" font-size="13.5" font-weight="500">Natural Language Search</text>
+  </g>
+
+  <!-- Main Stage Viewport -->
+  <rect x="36" y="148" width="1008" height="378" rx="10" fill="#101319" stroke="#222732" stroke-width="1"/>
+
+  <!-- PANEL 1: Capture + dHash Dedup -->
+  <g class="p1" transform="translate(60, 174)">
+    <text x="0" y="18" fill="#9CA3AF" class="mono" font-size="11">CAPTURE ENGINE  |  64-BIT PERCEPTUAL DIFFERENCE HASH (9x8 LUMINANCE GRID)</text>
+
+    <rect x="0" y="38" width="466" height="132" rx="8" fill="#151922" stroke="#272D3A" stroke-width="1"/>
+    <text x="18" y="64" fill="#9CA3AF" class="mono" font-size="11">FRAME #1041  (IDLE DESKTOP)</text>
+    <text x="18" y="92" fill="#E5E7EB" class="mono" font-size="12.5">dHash: 0x8F4C_2A10_9E33_44B1</text>
+    <text x="18" y="116" fill="#9CA3AF" class="mono" font-size="12">Hamming distance vs prev: 1 bit (&lt;= 4 threshold)</text>
+    <rect x="18" y="132" width="208" height="24" rx="4" fill="#232018" stroke="#4F4226" stroke-width="1"/>
+    <text x="30" y="148" fill="#D5B16D" class="mono" font-size="11">SKIPPED  (0 BYTES STORED)</text>
+
+    <rect x="494" y="38" width="466" height="132" rx="8" fill="#151922" stroke="#314B3E" stroke-width="1"/>
+    <text x="512" y="64" fill="#89C9A8" class="mono" font-size="11">FRAME #1042  (FIREFOX - RUST ASYNC INTERNALS)</text>
+    <text x="512" y="92" fill="#F3F4F6" class="mono" font-size="12.5">dHash: 0x3D91_77C4_12A8_E05F</text>
+    <text x="512" y="116" fill="#D1D5DB" class="mono" font-size="12">Hamming distance vs prev: 27 bits (&gt; 4 threshold)</text>
+    <rect x="512" y="132" width="224" height="24" rx="4" fill="#17241E" stroke="#2B4B3C" stroke-width="1"/>
+    <text x="524" y="148" fill="#89C9A8" class="mono" font-size="11">DISPATCHED TO LOCAL OCR</text>
+
+    <rect x="0" y="192" width="960" height="132" rx="8" fill="#12151B" stroke="#222732" stroke-width="1"/>
+    <text x="18" y="220" fill="#9CA3AF" class="mono" font-size="11">PRIVACY GUARD PRE-CAPTURE FILTER (RUNS BEFORE OCR)</text>
+    <text x="18" y="248" fill="#D1D5DB" class="mono" font-size="12">[DROP]  1Password / Personal Vault            -&gt; matched rule: excluded_app("1password")</text>
+    <text x="18" y="272" fill="#D1D5DB" class="mono" font-size="12">[DROP]  Chrome / Banking - Incognito          -&gt; matched rule: excluded_window("incognito")</text>
+    <text x="18" y="296" fill="#89C9A8" class="mono" font-size="12">[ALLOW] Firefox / Async Rust Internals: Pin   -&gt; clean window, proceeding to local Tesseract</text>
+  </g>
+
+  <!-- PANEL 2: Local OCR + PII Scrub -->
+  <g class="p2" transform="translate(60, 174)">
+    <text x="0" y="18" fill="#9CA3AF" class="mono" font-size="11">TESSERACT LOCAL OCR (--PSM 6)  +  PRE-INDEX PII &amp; SECRET SCRUBBER</text>
+
+    <rect x="0" y="38" width="960" height="136" rx="8" fill="#151922" stroke="#272D3A" stroke-width="1"/>
+    <text x="18" y="64" fill="#9CA3AF" class="mono" font-size="11">LOCAL OCR EXTRACTION (CPU ONLY, 0 NETWORK CALLS)</text>
+    <text x="18" y="92" fill="#E5E7EB" class="mono" font-size="12.5">"Async Rust Internals: Pin, Poll, and Tokio Work-Stealing Schedulers —</text>
+    <text x="18" y="114" fill="#E5E7EB" class="mono" font-size="12.5"> Why self-referential futures require Pin&lt;Box&lt;T&gt;&gt; across await yield points."</text>
+    <text x="18" y="148" fill="#8B94A3" class="mono" font-size="11">App: Firefox   |   Source: screen_ocr   |   Language: eng   |   Time: 118ms local CPU</text>
+
+    <rect x="0" y="192" width="960" height="132" rx="8" fill="#12151B" stroke="#2B4B3C" stroke-width="1"/>
+    <text x="18" y="220" fill="#89C9A8" class="mono" font-size="11">PII &amp; SECRET SCRUBBER VERIFICATION (PRE-INDEX)</text>
+    <text x="18" y="248" fill="#D1D5DB" class="mono" font-size="12">Luhn payment card detector:   4111-****-****-1111  -&gt;  [REDACTED:PAYMENT_CARD]</text>
+    <text x="18" y="272" fill="#D1D5DB" class="mono" font-size="12">Bearer / JWT token detector:  Bearer eyJ...        -&gt;  Bearer [REDACTED:TOKEN]</text>
+    <text x="18" y="296" fill="#D1D5DB" class="mono" font-size="12">Credential &amp; SSN detector:    password=... / SSN   -&gt;  [REDACTED:PASSWORD] / [REDACTED:SSN]</text>
+  </g>
+
+  <!-- PANEL 3: AES-256-GCM Encrypted Index -->
+  <g class="p3" transform="translate(60, 174)">
+    <text x="0" y="18" fill="#9CA3AF" class="mono" font-size="11">AUTHENTICATED .SMEM VAULT  |  HYBRID BM25 + 128-DIM SEMANTIC VECTOR INDEX</text>
+
+    <rect x="0" y="38" width="466" height="286" rx="8" fill="#151922" stroke="#272D3A" stroke-width="1"/>
+    <text x="18" y="66" fill="#F3F4F6" class="sans" font-size="14" font-weight="600">Cryptographic Envelope (vault.smem)</text>
+    <text x="18" y="98" fill="#9CA3AF" class="mono" font-size="11.5">MAGIC HEADER:  SMEM v1 (48-byte AAD bound)</text>
+    <text x="18" y="122" fill="#9CA3AF" class="mono" font-size="11.5">KDF:           Argon2id (m=19456 KiB, t=2, p=1)</text>
+    <text x="18" y="146" fill="#9CA3AF" class="mono" font-size="11.5">CIPHER:        AES-256-GCM (fresh 96-bit nonce)</text>
+    <text x="18" y="170" fill="#9CA3AF" class="mono" font-size="11.5">AAD CONTEXT:   "sovereign-memory:v1" + header</text>
+    <text x="18" y="194" fill="#9CA3AF" class="mono" font-size="11.5">ATOMIC WRITE:  vault.smem.tmp -&gt; fsync -&gt; rename</text>
+    <text x="18" y="218" fill="#9CA3AF" class="mono" font-size="11.5">RAM HYGIENE:   zero_bytes() on lock or drop</text>
+    <rect x="18" y="250" width="430" height="52" rx="6" fill="#101319" stroke="#232833" stroke-width="1"/>
+    <text x="30" y="272" fill="#89C9A8" class="mono" font-size="11">PLAINTEXT SQLITE ON DISK: NEVER</text>
+    <text x="30" y="290" fill="#8B94A3" class="mono" font-size="10.5">Optional SQLite FTS5 + sqlite-vec export on demand only</text>
+
+    <rect x="494" y="38" width="466" height="286" rx="8" fill="#151922" stroke="#272D3A" stroke-width="1"/>
+    <text x="512" y="66" fill="#F3F4F6" class="sans" font-size="14" font-weight="600">Hybrid Retrieval Engine</text>
+    <text x="512" y="98" fill="#D1D5DB" class="mono" font-size="11.5">1. BM25 Lexical Index (k1=1.5, b=0.75)</text>
+    <text x="512" y="122" fill="#D1D5DB" class="mono" font-size="11.5">2. 128-Dim L2-Normalized Semantic Vectors</text>
+    <text x="512" y="146" fill="#D1D5DB" class="mono" font-size="11.5">3. Reciprocal Rank Fusion (RRF, k=60)</text>
+    <text x="512" y="170" fill="#D1D5DB" class="mono" font-size="11.5">4. Natural Temporal Window Parser (UTC)</text>
+    <text x="512" y="206" fill="#9CA3AF" class="mono" font-size="11">SQLITE INTEROP DDL:</text>
+    <text x="512" y="228" fill="#9CA3AF" class="mono" font-size="10.5">CREATE VIRTUAL TABLE memories_fts USING fts5(...);</text>
+    <text x="512" y="248" fill="#9CA3AF" class="mono" font-size="10.5">CREATE VIRTUAL TABLE memories_vec USING vec0(</text>
+    <text x="512" y="266" fill="#9CA3AF" class="mono" font-size="10.5">  memory_id INTEGER PRIMARY KEY, embedding float[128]</text>
+    <text x="512" y="284" fill="#9CA3AF" class="mono" font-size="10.5">);</text>
+  </g>
+
+  <!-- PANEL 4: Natural Language Search + Result -->
+  <g class="p4" transform="translate(60, 174)">
+    <text x="0" y="18" fill="#89C9A8" class="mono" font-size="11">NATURAL LANGUAGE MEMORY SEARCH  |  LOOPBACK OLLAMA + OFFLINE EXTRACTIVE FALLBACK</text>
+
+    <!-- Search Input Box -->
+    <rect x="0" y="34" width="960" height="50" rx="8" fill="#161A23" stroke="#4B9B76" stroke-width="1.4"/>
+    <text x="18" y="64" fill="#F9FAFB" class="sans" font-size="15.5" font-weight="500">"What was that Rust article I read last Tuesday about async?"</text>
+    <rect x="854" y="46" width="92" height="26" rx="5" fill="#17241E" stroke="#2B4B3C" stroke-width="1"/>
+    <text x="900" y="63" text-anchor="middle" fill="#89C9A8" class="mono" font-size="11.5">1.1ms</text>
+
+    <!-- Parsed filter pills -->
+    <text x="0" y="108" fill="#9CA3AF" class="mono" font-size="11">TEMPORAL PARSER:  "last Tuesday" -&gt; [Tue 00:00Z .. Wed 00:00Z]   |   RANKER: BM25 + 128d Vector RRF</text>
+
+    <!-- Grounded Answer + Provenance Match -->
+    <g class="res">
+      <rect x="0" y="124" width="960" height="92" rx="8" fill="#141C19" stroke="#2B4B3C" stroke-width="1"/>
+      <text x="18" y="148" fill="#89C9A8" class="mono" font-size="10.5">GROUNDED SYNTHESIS  (100% LOCAL  |  0 BYTES SENT TO CLOUD)</text>
+      <text x="18" y="174" fill="#F3F4F6" class="sans" font-size="14">Last Tuesday at 14:22 UTC in Firefox, you read "Async Rust Internals: Pin, Poll, and Tokio</text>
+      <text x="18" y="196" fill="#F3F4F6" class="sans" font-size="14">Work-Stealing Schedulers" covering why self-referential futures require Pin&lt;Box&lt;T&gt;&gt; [1].</text>
+
+      <rect x="0" y="230" width="960" height="96" rx="8" fill="#151922" stroke="#2D3442" stroke-width="1"/>
+      <rect x="16" y="246" width="30" height="22" rx="4" fill="#17241E" stroke="#2B4B3C" stroke-width="1"/>
+      <text x="31" y="261" text-anchor="middle" fill="#89C9A8" class="mono" font-size="11">[1]</text>
+      <text x="58" y="261" fill="#F9FAFB" class="sans" font-size="14" font-weight="600">Async Rust Internals: Pin, Poll, and Tokio Work-Stealing Schedulers</text>
+      <text x="814" y="261" fill="#89C9A8" class="mono" font-size="11">RRF: 0.0328  |  1.1ms</text>
+      <text x="58" y="286" fill="#9CA3AF" class="mono" font-size="11.5">Firefox  |  screen_ocr  |  Last Tuesday 14:22 UTC  |  dHash: 0x3D9177C4  |  redactions: 0</text>
+      <text x="58" y="308" fill="#D1D5DB" class="sans" font-size="12.5">"...explains poll state machines, Unpin bounds, and work-stealing multi-threaded runtimes..."</text>
+    </g>
+  </g>
+
+  <!-- Bottom 15s Loop Progress Bar -->
+  <rect x="36" y="544" width="1008" height="6" rx="3" fill="#191D26"/>
+  <rect class="prog" x="36" y="544" width="0" height="6" rx="3" fill="#4B9B76"/>
+  <text x="36" y="566" fill="#6B7280" class="mono" font-size="10">LOCAL-ONLY EXECUTION PIPELINE  |  LOOPING 15s ARCHITECTURAL DEMO</text>
+  <text x="1044" y="566" text-anchor="end" fill="#6B7280" class="mono" font-size="10">GITHUB.COM/XITY4UU-A11Y/SOVEREIGN-MEMORY</text>
+</svg>

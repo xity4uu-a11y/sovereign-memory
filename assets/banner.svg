@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img" aria-label="Sovereign Memory — Encrypted Local-First Digital Memory and Timeline Search">
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1B1F27" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="surfaceFade" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B0C0E"/>
+      <stop offset="100%" stop-color="#111318"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="340" rx="14" fill="url(#surfaceFade)"/>
+  <rect width="1200" height="340" rx="14" fill="url(#grid)" opacity="0.55"/>
+  <rect x="0.5" y="0.5" width="1199" height="339" rx="14" fill="none" stroke="#262B35" stroke-width="1"/>
+
+  <!-- Top architectural telemetry bar -->
+  <rect x="36" y="28" width="1128" height="34" rx="6" fill="#13161C" stroke="#242933" stroke-width="1"/>
+  <circle cx="54" cy="45" r="4" fill="#4B9B76"/>
+  <text x="68" y="49" fill="#D1D5DB" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" letter-spacing="0.3">VAULT: LOCKED AES-256-GCM + ARGON2ID</text>
+  <line x1="358" y1="36" x2="358" y2="54" stroke="#242933" stroke-width="1"/>
+  <text x="374" y="49" fill="#9CA3AF" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5">BIND: 127.0.0.1 LOOPBACK ONLY</text>
+  <line x1="628" y1="36" x2="628" y2="54" stroke="#242933" stroke-width="1"/>
+  <text x="644" y="49" fill="#9CA3AF" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5">INDEX: FTS5 + SQLITE-VEC (128-DIM)</text>
+  <rect x="976" y="34" width="174" height="22" rx="4" fill="#182620" stroke="#2B4B3C" stroke-width="1"/>
+  <text x="1063" y="49" text-anchor="middle" fill="#89C9A8" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">0 BYTES SENT TO CLOUD</text>
+
+  <!-- Minimal geometric shield + timeline mark -->
+  <g transform="translate(40, 96)">
+    <rect x="0" y="0" width="76" height="76" rx="16" fill="#141820" stroke="#2A303D" stroke-width="1.2"/>
+    <path d="M38 14 L58 22 V39 C58 51 49.5 60 38 64 C26.5 60 18 51 18 39 V22 Z" fill="none" stroke="#E5E7EB" stroke-width="1.8" stroke-linejoin="round"/>
+    <line x1="27" y1="36" x2="49" y2="36" stroke="#6B7280" stroke-width="1.4"/>
+    <circle cx="31" cy="36" r="2.6" fill="#E5E7EB"/>
+    <circle cx="39" cy="36" r="2.6" fill="#4B9B76"/>
+    <circle cx="47" cy="36" r="2.6" fill="#9CA3AF"/>
+    <line x1="30" y1="45" x2="46" y2="45" stroke="#9CA3AF" stroke-width="1.4" stroke-linecap="round"/>
+  </g>
+
+  <!-- Main Wordmark & Positioning -->
+  <text x="138" y="132" fill="#F9FAFB" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="42" font-weight="600" letter-spacing="-0.8">sovereign-memory</text>
+  <rect x="526" y="106" width="66" height="24" rx="5" fill="#1A1E26" stroke="#2F3542" stroke-width="1"/>
+  <text x="559" y="122" text-anchor="middle" fill="#D1D5DB" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11.5">v1.0.0</text>
+
+  <text x="138" y="168" fill="#D1D5DB" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif" font-size="18.5" font-weight="400">Your computer remembers everything. For you. Not for Microsoft. Not for Google. For YOU.</text>
+  <text x="138" y="196" fill="#8B94A3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif" font-size="14">Encrypted local-first digital memory in Rust, Tauri v2, SQLite FTS5 / sqlite-vec, and loopback Ollama.</text>
+
+  <!-- Bottom architectural spec pills -->
+  <g transform="translate(36, 240)">
+    <rect x="0" y="0" width="214" height="64" rx="8" fill="#12151B" stroke="#242933" stroke-width="1"/>
+    <text x="16" y="25" fill="#7D8593" font-family="'JetBrains Mono', monospace" font-size="10.5">ENCRYPTION AT REST</text>
+    <text x="16" y="47" fill="#F3F4F6" font-family="Inter, sans-serif" font-size="13.5" font-weight="500">Argon2id + AES-256-GCM</text>
+
+    <rect x="228" y="0" width="214" height="64" rx="8" fill="#12151B" stroke="#242933" stroke-width="1"/>
+    <text x="244" y="25" fill="#7D8593" font-family="'JetBrains Mono', monospace" font-size="10.5">PRE-INDEX PRIVACY SHIELD</text>
+    <text x="244" y="47" fill="#F3F4F6" font-family="Inter, sans-serif" font-size="13.5" font-weight="500">App Blocklist + PII Scrub</text>
+
+    <rect x="456" y="0" width="214" height="64" rx="8" fill="#12151B" stroke="#242933" stroke-width="1"/>
+    <text x="472" y="25" fill="#7D8593" font-family="'JetBrains Mono', monospace" font-size="10.5">FRAME DEDUPLICATION</text>
+    <text x="472" y="47" fill="#F3F4F6" font-family="Inter, sans-serif" font-size="13.5" font-weight="500">64-bit Perceptual dHash</text>
+
+    <rect x="684" y="0" width="214" height="64" rx="8" fill="#12151B" stroke="#242933" stroke-width="1"/>
+    <text x="700" y="25" fill="#7D8593" font-family="'JetBrains Mono', monospace" font-size="10.5">HYBRID RETRIEVAL</text>
+    <text x="700" y="47" fill="#F3F4F6" font-family="Inter, sans-serif" font-size="13.5" font-weight="500">BM25 + 128d Vector RRF</text>
+
+    <rect x="912" y="0" width="216" height="64" rx="8" fill="#12151B" stroke="#242933" stroke-width="1"/>
+    <text x="928" y="25" fill="#7D8593" font-family="'JetBrains Mono', monospace" font-size="10.5">PANIC CONTROL</text>
+    <text x="928" y="47" fill="#F3F4F6" font-family="Inter, sans-serif" font-size="13.5" font-weight="500">1-Click Forget + Zero RAM</text>
+  </g>
+</svg>
