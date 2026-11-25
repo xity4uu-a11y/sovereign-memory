@@ -10,7 +10,7 @@ use std::process::Command;
 use thiserror::Error;
 
 const SUPPORTED_DOC_EXTENSIONS: &[&str] = &[
-    "md", "txt", "rs", "ts", "tsx", "js", "jsx", "py", "go", "json", "toml", "sql",
+    "md", "txt", "pdf", "rs", "ts", "tsx", "js", "jsx", "py", "go", "json", "toml", "sql",
 ];
 
 const IGNORED_DIRS: &[&str] = &[
@@ -89,8 +89,22 @@ pub fn ingest_directory(root: &Path, guard: &PrivacyGuard) -> Result<IngestRepor
             continue;
         }
 
-        let Ok(raw_text) = fs::read_to_string(&file_path) else {
-            continue;
+        let ext = file_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("txt")
+            .to_ascii_lowercase();
+
+        let raw_text = if ext == "pdf" {
+            let Ok(bytes) = fs::read(&file_path) else {
+                continue;
+            };
+            extract_pdf_text(&bytes)
+        } else {
+            let Ok(text) = fs::read_to_string(&file_path) else {
+                continue;
+            };
+            text
         };
         if raw_text.trim().is_empty() {
             continue;
@@ -98,11 +112,6 @@ pub fn ingest_directory(root: &Path, guard: &PrivacyGuard) -> Result<IngestRepor
 
         report.files_scanned += 1;
         let mtime = file_modified_utc(&file_path);
-        let ext = file_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("txt")
-            .to_ascii_lowercase();
 
         let chunks = chunk_with_line_anchors(&raw_text, 40, 5);
         let total_chunks = chunks.len();
@@ -717,6 +726,418 @@ fn extract_speaker(line: &str) -> (Option<String>, String) {
     (None, line.to_string())
 }
 
+/// Pure-Rust PDF text extractor parsing `BT ... ET` text blocks, `(...) Tj`, `<...> Tj`,
+/// `[...] TJ` arrays (with kerning-aware word spacing), `'` / `"` line-showing operators,
+/// and full ISO 32000-1 PDF literal string escape unescaping (including nested parentheses
+/// and octal character escapes).
+pub fn extract_pdf_text(bytes: &[u8]) -> String {
+    let mut output = String::new();
+    let mut i = 0usize;
+    let len = bytes.len();
+
+    while i + 1 < len {
+        if bytes[i] == b'B'
+            && bytes[i + 1] == b'T'
+            && is_pdf_boundary_before(bytes, i)
+            && is_pdf_boundary_after(bytes, i + 2)
+        {
+            i += 2;
+            let (block_text, next_pos) = parse_pdf_text_block(bytes, i);
+            if !block_text.trim().is_empty() {
+                if !output.is_empty() && !output.ends_with('\n') {
+                    output.push('\n');
+                }
+                output.push_str(block_text.trim());
+            }
+            i = next_pos;
+        } else {
+            i += 1;
+        }
+    }
+
+    normalize_extracted_pdf_text(&output)
+}
+
+#[derive(Debug)]
+enum PdfOperand {
+    Str(String),
+    ArrayText(String),
+    Number(f64),
+    Other,
+}
+
+fn parse_pdf_text_block(bytes: &[u8], start: usize) -> (String, usize) {
+    let mut out = String::new();
+    let mut operands: Vec<PdfOperand> = Vec::new();
+    let mut i = start;
+    let len = bytes.len();
+
+    while i < len {
+        skip_pdf_ws_and_comments(bytes, &mut i);
+        if i >= len {
+            break;
+        }
+
+        match bytes[i] {
+            b'(' => {
+                let (decoded, next) = parse_pdf_literal_string(bytes, i);
+                operands.push(PdfOperand::Str(decoded));
+                i = next;
+            }
+            b'<' => {
+                if i + 1 < len && bytes[i + 1] == b'<' {
+                    // Dictionary delimiter `<<`
+                    i += 2;
+                    operands.push(PdfOperand::Other);
+                } else {
+                    let (decoded, next) = parse_pdf_hex_string(bytes, i);
+                    operands.push(PdfOperand::Str(decoded));
+                    i = next;
+                }
+            }
+            b'>' => {
+                if i + 1 < len && bytes[i + 1] == b'>' {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                operands.push(PdfOperand::Other);
+            }
+            b'[' => {
+                let (joined, next) = parse_pdf_tj_array(bytes, i);
+                operands.push(PdfOperand::ArrayText(joined));
+                i = next;
+            }
+            b'/' => {
+                // PDF name object `/F1`
+                i += 1;
+                while i < len && !is_pdf_delimiter(bytes[i]) && !is_pdf_whitespace(bytes[i]) {
+                    i += 1;
+                }
+                operands.push(PdfOperand::Other);
+            }
+            b'\'' => {
+                i += 1;
+                if let Some(PdfOperand::Str(s)) = operands.pop() {
+                    if !out.is_empty() && !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    out.push_str(&s);
+                }
+                operands.clear();
+            }
+            b'"' => {
+                i += 1;
+                if let Some(PdfOperand::Str(s)) = operands.pop() {
+                    if !out.is_empty() && !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    out.push_str(&s);
+                }
+                operands.clear();
+            }
+            _ => {
+                let tok_start = i;
+                while i < len && !is_pdf_delimiter(bytes[i]) && !is_pdf_whitespace(bytes[i]) {
+                    i += 1;
+                }
+                if i == tok_start {
+                    i += 1;
+                    continue;
+                }
+                let token = &bytes[tok_start..i];
+                match token {
+                    b"ET" => return (out, i),
+                    b"Tj" => {
+                        if let Some(PdfOperand::Str(s)) = operands.pop() {
+                            out.push_str(&s);
+                        }
+                        operands.clear();
+                    }
+                    b"TJ" => {
+                        if let Some(PdfOperand::ArrayText(s)) = operands.pop() {
+                            out.push_str(&s);
+                        }
+                        operands.clear();
+                    }
+                    b"T*" => {
+                        if !out.is_empty() && !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        operands.clear();
+                    }
+                    b"Td" | b"TD" | b"Tm" => {
+                        let y_moved = match operands.last() {
+                            Some(PdfOperand::Number(ty)) => ty.abs() > 0.01,
+                            _ => true,
+                        };
+                        if !out.is_empty() && !out.ends_with('\n') {
+                            if y_moved {
+                                out.push('\n');
+                            } else if !out.ends_with(' ') {
+                                out.push(' ');
+                            }
+                        }
+                        operands.clear();
+                    }
+                    _ => {
+                        if let Ok(tok_str) = std::str::from_utf8(token) {
+                            if let Ok(num) = tok_str.parse::<f64>() {
+                                operands.push(PdfOperand::Number(num));
+                            } else {
+                                // Non-numeric operator (e.g. Tf, Tc, Tw, TL, Tr, Ts, cm) resets stack.
+                                operands.clear();
+                            }
+                        } else {
+                            operands.clear();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    (out, i)
+}
+
+fn parse_pdf_literal_string(bytes: &[u8], start: usize) -> (String, usize) {
+    let mut raw = Vec::new();
+    let mut i = start + 1; // skip opening '('
+    let len = bytes.len();
+    let mut depth = 1usize;
+
+    while i < len && depth > 0 {
+        let b = bytes[i];
+        if b == b'\\' {
+            i += 1;
+            if i >= len {
+                break;
+            }
+            match bytes[i] {
+                b'n' => {
+                    raw.push(b'\n');
+                    i += 1;
+                }
+                b'r' => {
+                    raw.push(b'\r');
+                    i += 1;
+                }
+                b't' => {
+                    raw.push(b'\t');
+                    i += 1;
+                }
+                b'b' => {
+                    raw.push(0x08);
+                    i += 1;
+                }
+                b'f' => {
+                    raw.push(0x0C);
+                    i += 1;
+                }
+                b'(' | b')' | b'\\' => {
+                    raw.push(bytes[i]);
+                    i += 1;
+                }
+                b'\r' => {
+                    // Line continuation: skip CR and optional LF.
+                    i += 1;
+                    if i < len && bytes[i] == b'\n' {
+                        i += 1;
+                    }
+                }
+                b'\n' => {
+                    // Line continuation: skip LF.
+                    i += 1;
+                }
+                c if (b'0'..=b'7').contains(&c) => {
+                    let mut oct: u32 = u32::from(c - b'0');
+                    i += 1;
+                    for _ in 0..2 {
+                        if i < len && (b'0'..=b'7').contains(&bytes[i]) {
+                            oct = (oct * 8) + u32::from(bytes[i] - b'0');
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    raw.push((oct & 0xFF) as u8);
+                }
+                other => {
+                    raw.push(other);
+                    i += 1;
+                }
+            }
+        } else if b == b'(' {
+            depth += 1;
+            raw.push(b);
+            i += 1;
+        } else if b == b')' {
+            depth -= 1;
+            if depth > 0 {
+                raw.push(b);
+            }
+            i += 1;
+        } else {
+            raw.push(b);
+            i += 1;
+        }
+    }
+
+    (decode_pdf_bytes(&raw), i)
+}
+
+fn parse_pdf_hex_string(bytes: &[u8], start: usize) -> (String, usize) {
+    let mut hex_digits = Vec::new();
+    let mut i = start + 1; // skip '<'
+    let len = bytes.len();
+    while i < len {
+        let b = bytes[i];
+        i += 1;
+        if b == b'>' {
+            break;
+        }
+        if let Some(nibble) = hex_nibble(b) {
+            hex_digits.push(nibble);
+        }
+    }
+    if hex_digits.len() % 2 == 1 {
+        hex_digits.push(0);
+    }
+    let mut raw = Vec::with_capacity(hex_digits.len() / 2);
+    for &[hi, lo] in hex_digits.as_chunks::<2>().0 {
+        raw.push((hi << 4) | lo);
+    }
+    (decode_pdf_bytes(&raw), i)
+}
+
+fn parse_pdf_tj_array(bytes: &[u8], start: usize) -> (String, usize) {
+    let mut combined = String::new();
+    let mut i = start + 1; // skip '['
+    let len = bytes.len();
+
+    while i < len {
+        skip_pdf_ws_and_comments(bytes, &mut i);
+        if i >= len {
+            break;
+        }
+        match bytes[i] {
+            b']' => {
+                i += 1;
+                break;
+            }
+            b'(' => {
+                let (s, next) = parse_pdf_literal_string(bytes, i);
+                combined.push_str(&s);
+                i = next;
+            }
+            b'<' => {
+                let (s, next) = parse_pdf_hex_string(bytes, i);
+                combined.push_str(&s);
+                i = next;
+            }
+            _ => {
+                let tok_start = i;
+                while i < len && !is_pdf_delimiter(bytes[i]) && !is_pdf_whitespace(bytes[i]) {
+                    i += 1;
+                }
+                if i == tok_start {
+                    i += 1;
+                    continue;
+                }
+                if let Ok(num_str) = std::str::from_utf8(&bytes[tok_start..i]) {
+                    if let Ok(kern) = num_str.parse::<f64>() {
+                        // In PDF TJ arrays, negative numbers shift glyphs right; large negative
+                        // offsets (<= -120 thousandths of a text space unit) encode word spaces.
+                        if kern <= -120.0
+                            && !combined.is_empty()
+                            && !combined.ends_with(char::is_whitespace)
+                        {
+                            combined.push(' ');
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    (combined, i)
+}
+
+fn decode_pdf_bytes(raw: &[u8]) -> String {
+    if raw.len() >= 2 && raw[0] == 0xFE && raw[1] == 0xFF {
+        let units: Vec<u16> = raw[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_be_bytes(c))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    match std::str::from_utf8(raw) {
+        Ok(valid) => valid.to_string(),
+        Err(_) => raw.iter().map(|&b| char::from(b)).collect(),
+    }
+}
+
+fn normalize_extracted_pdf_text(raw: &str) -> String {
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines = Vec::new();
+    let mut prev_blank = false;
+    for line in normalized.lines() {
+        let trimmed = line.trim_end();
+        if trimmed.is_empty() {
+            if !prev_blank && !lines.is_empty() {
+                lines.push("");
+            }
+            prev_blank = true;
+        } else {
+            lines.push(trimmed);
+            prev_blank = false;
+        }
+    }
+    lines.join("\n").trim().to_string()
+}
+
+fn skip_pdf_ws_and_comments(bytes: &[u8], i: &mut usize) {
+    let len = bytes.len();
+    while *i < len {
+        if is_pdf_whitespace(bytes[*i]) {
+            *i += 1;
+        } else if bytes[*i] == b'%' {
+            while *i < len && bytes[*i] != b'\n' && bytes[*i] != b'\r' {
+                *i += 1;
+            }
+        } else {
+            break;
+        }
+    }
+}
+
+fn is_pdf_whitespace(b: u8) -> bool {
+    matches!(b, 0x00 | b'\t' | b'\n' | 0x0C | b'\r' | b' ')
+}
+
+fn is_pdf_delimiter(b: u8) -> bool {
+    matches!(b, b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%')
+}
+
+fn is_pdf_boundary_before(bytes: &[u8], idx: usize) -> bool {
+    idx == 0 || is_pdf_whitespace(bytes[idx - 1]) || is_pdf_delimiter(bytes[idx - 1])
+}
+
+fn is_pdf_boundary_after(bytes: &[u8], idx: usize) -> bool {
+    idx >= bytes.len() || is_pdf_whitespace(bytes[idx]) || is_pdf_delimiter(bytes[idx])
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -854,5 +1275,69 @@ mod tests {
         assert_eq!(report.records[0].line_anchor.as_deref(), Some("00:01:12.000"));
         assert!(report.records[0].content.contains("Maya:"));
         assert!(report.records[0].tags.contains(&"speaker:Maya".to_string()));
+    }
+
+    fn build_minimal_pdf_fixture(body_lines: &str) -> Vec<u8> {
+        let stream = format!("BT\n/F1 12 Tf\n72 720 Td\n{body_lines}\nET\n");
+        let len = stream.len();
+        format!(
+            "%PDF-1.4\n\
+             1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+             2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+             3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\n\
+             4 0 obj << /Length {len} >>\n\
+             stream\n\
+             {stream}endstream\n\
+             endobj\n\
+             %%EOF\n"
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn pdf_extract_parses_tj_tj_array_escapes_and_hex_strings() {
+        let pdf_bytes = build_minimal_pdf_fixture(
+            "(Sovereign \\(Local\\) Memory\\\\v1.1 \\041) Tj\n\
+             0 -18 Td\n\
+             [(Argon2id) -200 (and) -180 (AES-256-GCM) -160 (vault)] TJ\n\
+             T*\n\
+             <52757374> Tj",
+        );
+
+        let extracted = extract_pdf_text(&pdf_bytes);
+        assert!(
+            extracted.contains("Sovereign (Local) Memory\\v1.1 !"),
+            "unexpected extracted text: {extracted:?}"
+        );
+        assert!(
+            extracted.contains("Argon2id and AES-256-GCM vault"),
+            "unexpected TJ output: {extracted:?}"
+        );
+        assert!(
+            extracted.contains("Rust"),
+            "expected hex string <52757374> -> Rust: {extracted:?}"
+        );
+    }
+
+    #[test]
+    fn ingest_directory_indexes_pdf_files_with_privacy_scrubbing() {
+        let dir = tempdir().unwrap();
+        let pdf_path = dir.path().join("client-x-invoice.pdf");
+        let pw = ["password", "=", "pdf_secret_demo_99"].concat();
+        let pdf_bytes = build_minimal_pdf_fixture(&format!(
+            "(Client X Phase 2 Invoice INV-2026-041) Tj\n0 -18 Td\n[(Total) -180 ($14,500) -180 ({pw})] TJ"
+        ));
+        fs::write(&pdf_path, pdf_bytes).unwrap();
+
+        let guard = PrivacyGuard::default();
+        let report = ingest_directory(dir.path(), &guard).expect("ingest directory with pdf");
+
+        assert_eq!(report.files_scanned, 1);
+        assert_eq!(report.records.len(), 1);
+        assert!(report.records[0].tags.contains(&"pdf".to_string()));
+        assert!(report.records[0].content.contains("Client X Phase 2 Invoice"));
+        assert!(report.records[0].content.contains("[REDACTED:PASSWORD]"));
+        assert!(!report.records[0].content.contains("pdf_secret_demo_99"));
+        assert_eq!(report.total_redactions, 1);
     }
 }

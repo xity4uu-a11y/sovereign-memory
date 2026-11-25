@@ -1,9 +1,11 @@
 use chrono::Utc;
 use clap::{Parser, Subcommand};
 use sovereign_core::ai_qa::{answer_memory_question, AskRequest, DEFAULT_OLLAMA_MODEL, DEFAULT_OLLAMA_URL};
+use sovereign_core::bench::{run_benchmark, BenchmarkConfig};
 use sovereign_core::capture::{
-    capture_screen_to_file, probe_environment, process_captured_frame, run_tesseract_ocr,
-    CaptureOutcome, FrameDeduplicator,
+    capture_screen_to_file, detect_active_window, probe_environment, process_captured_frame,
+    run_capture_loop, run_tesseract_ocr, CaptureLoopConfig, CaptureOutcome, FrameDeduplicator,
+    DEFAULT_DHASH_THRESHOLD,
 };
 use sovereign_core::crypto::KdfParams;
 use sovereign_core::index::{export_sqlite_sql, search_memories, SearchQuery};
@@ -13,11 +15,13 @@ use sovereign_core::ingestors::{
 };
 use sovereign_core::models::SourceType;
 use sovereign_core::plugins::load_and_validate_plugins;
-use sovereign_core::server::{serve_loopback, AppState};
+use sovereign_core::server::{serve_loopback, serve_loopback_with_shutdown, AppState};
 use sovereign_core::vault::Vault;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
+use tokio::sync::{watch, RwLock};
 
 #[derive(Parser)]
 #[command(
@@ -48,6 +52,30 @@ enum Commands {
         /// Overwrite an existing vault file if present.
         #[arg(long)]
         force: bool,
+    },
+    /// Start continuous local screen capture with pre-capture PrivacyGuard, dHash dedup, OCR, and Ctrl+C shutdown.
+    Start {
+        /// Seconds between capture cycles (minimum 1).
+        #[arg(long, default_value_t = 5)]
+        interval: u64,
+        /// Stop cleanly after N capture cycles (runs continuously until Ctrl+C if omitted).
+        #[arg(long)]
+        max_frames: Option<usize>,
+        /// Tesseract OCR language pack (default: eng).
+        #[arg(long, default_value = "eng")]
+        lang: String,
+        /// Maximum 64-bit dHash Hamming distance treated as an unchanged frame.
+        #[arg(long, default_value_t = DEFAULT_DHASH_THRESHOLD)]
+        dhash_threshold: u32,
+        /// Also launch the loopback-only HTTP daemon sharing the live vault.
+        #[arg(long)]
+        serve: bool,
+        /// Loopback listen address when `--serve` is enabled.
+        #[arg(long, default_value = "127.0.0.1:8742")]
+        addr: SocketAddr,
+        /// Directory containing community plugin JSON manifests (when `--serve` is enabled).
+        #[arg(long, default_value = "plugins")]
+        plugins_dir: PathBuf,
     },
     /// Capture the active screen once (with PrivacyGuard blocklist, dHash dedup, and local Tesseract OCR).
     CaptureOnce {
@@ -141,6 +169,15 @@ enum Commands {
         #[arg(long, default_value_t = 30)]
         minutes: i64,
     },
+    /// Export both `memories.json` and `sovereign_memory.sql` (FTS5 + sqlite-vec) to a directory.
+    Export {
+        /// Output directory where `memories.json` and `sovereign_memory.sql` will be written.
+        #[arg(long)]
+        out: PathBuf,
+        /// Emit stock SQLite FTS5-only SQL (omitting vec0 virtual table).
+        #[arg(long)]
+        fts5_only: bool,
+    },
     /// Export SQLite FTS5 + sqlite-vec (vec0) DDL and snapshot rows on demand.
     ExportSqlite {
         /// Write SQL output to a file path (prints to stdout if omitted).
@@ -149,6 +186,24 @@ enum Commands {
         /// Emit stock SQLite FTS5-only SQL (omitting vec0 virtual table for runtimes without sqlite-vec).
         #[arg(long)]
         fts5_only: bool,
+    },
+    /// Rotate master vault passphrase with a fresh Argon2id salt and AES-256-GCM nonce.
+    RotateKey {
+        /// New master passphrase (or set SOVEREIGN_MEMORY_NEW_PASSPHRASE in environment).
+        #[arg(long)]
+        new_passphrase: Option<String>,
+    },
+    /// Run reproducible local benchmarks (indexing, 100 hybrid queries, Argon2id/AES-256-GCM seal/unlock).
+    Bench {
+        /// Number of synthetic realistic memories to generate and benchmark.
+        #[arg(long, default_value_t = 5_000)]
+        memories: usize,
+        /// Number of Hybrid BM25 + 128-dim Cosine RRF queries to time.
+        #[arg(long, default_value_t = 100)]
+        queries: usize,
+        /// Output machine-readable JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Start the loopback-only HTTP daemon and minimalist Memory Studio UI.
     Serve {
@@ -274,6 +329,93 @@ async fn run(cmd: Commands, vault_path: &Path, pass_opt: Option<&str>) -> Result
             );
             Ok(())
         }
+        Commands::Start {
+            interval,
+            max_frames,
+            lang,
+            dhash_threshold,
+            serve,
+            addr,
+            plugins_dir,
+        } => {
+            let pass = resolve_passphrase(pass_opt)?;
+            let vault = if vault_path.exists() {
+                Vault::open(vault_path, &pass).map_err(|e| e.to_string())?
+            } else {
+                Vault::init(vault_path, &pass, KdfParams::owasp_default(), false)
+                    .map_err(|e| e.to_string())?
+            };
+
+            let shared_vault = Arc::new(RwLock::new(vault));
+            let (shutdown_tx, shutdown_rx) = watch::channel(false);
+
+            let ctrl_tx = shutdown_tx.clone();
+            tokio::spawn(async move {
+                let _ = tokio::signal::ctrl_c().await;
+                let _ = ctrl_tx.send(true);
+            });
+
+            let loop_cfg = CaptureLoopConfig {
+                interval_secs: interval.max(1),
+                max_frames,
+                ocr_lang: lang,
+                dhash_threshold,
+            };
+
+            println!(
+                "Starting Sovereign Memory capture loop (vault={}, interval={}s, max_frames={}, serve={})",
+                vault_path.display(),
+                loop_cfg.interval_secs,
+                max_frames
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "unlimited".to_string()),
+                serve
+            );
+
+            if serve {
+                let state = AppState {
+                    vault: Arc::clone(&shared_vault),
+                    plugins_dir,
+                    ollama_url: DEFAULT_OLLAMA_URL.to_string(),
+                    kdf_params: KdfParams::owasp_default(),
+                };
+                let server_shutdown = shutdown_rx.clone();
+                println!(
+                    "Loopback Memory Studio daemon listening on http://{addr} (0 bytes sent to cloud)"
+                );
+                let server_handle =
+                    tokio::spawn(serve_loopback_with_shutdown(addr, state, server_shutdown));
+
+                let stats = run_capture_loop(Arc::clone(&shared_vault), loop_cfg, shutdown_rx).await;
+                let _ = shutdown_tx.send(true);
+                match server_handle.await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => return Err(err),
+                    Err(join_err) => return Err(format!("server task failed: {join_err}")),
+                }
+                println!(
+                    "Capture loop stopped cleanly: ticks={} captured={} skipped_static={} excluded_by_privacy={} skipped_paused={} errors={}",
+                    stats.ticks,
+                    stats.captured,
+                    stats.skipped_static,
+                    stats.excluded_by_privacy,
+                    stats.skipped_paused,
+                    stats.errors
+                );
+            } else {
+                let stats = run_capture_loop(shared_vault, loop_cfg, shutdown_rx).await;
+                println!(
+                    "Capture loop stopped cleanly: ticks={} captured={} skipped_static={} excluded_by_privacy={} skipped_paused={} errors={}",
+                    stats.ticks,
+                    stats.captured,
+                    stats.skipped_static,
+                    stats.excluded_by_privacy,
+                    stats.skipped_paused,
+                    stats.errors
+                );
+            }
+            Ok(())
+        }
         Commands::CaptureOnce {
             lang,
             app,
@@ -294,6 +436,23 @@ async fn run(cmd: Commands, vault_path: &Path, pass_opt: Option<&str>) -> Result
                         "override".to_string(),
                     )
                 } else {
+                    // Check active window against PrivacyGuard BEFORE capturing any pixel.
+                    if let Some((active_app, active_win)) = detect_active_window() {
+                        let check_app = app.as_deref().unwrap_or(&active_app);
+                        let check_win = window.as_deref().unwrap_or(&active_win);
+                        if let Some(reason) = vault
+                            .privacy_guard()
+                            .map_err(|e| e.to_string())?
+                            .should_exclude(check_app, check_win, None)
+                        {
+                            println!(
+                                "Dropped by PrivacyGuard before pixel capture: app='{check_app}' window='{check_win}' rule={}({})",
+                                reason.rule_kind, reason.matched_rule
+                            );
+                            return Ok(());
+                        }
+                    }
+
                     let tmp_img = std::env::temp_dir().join(format!(
                         "sovereign-memory-capture-{}.bmp",
                         std::process::id()
@@ -583,6 +742,30 @@ async fn run(cmd: Commands, vault_path: &Path, pass_opt: Option<&str>) -> Result
             );
             Ok(())
         }
+        Commands::Export { out, fts5_only } => {
+            let pass = resolve_passphrase(pass_opt)?;
+            let vault = Vault::open(vault_path, &pass).map_err(|e| e.to_string())?;
+            let summary = vault
+                .export_all(&out, !fts5_only)
+                .map_err(|e| e.to_string())?;
+            println!(
+                "Exported {} memories to {} (0 cloud bytes sent):",
+                summary.total_memories,
+                summary.out_dir.display()
+            );
+            println!(
+                "  JSON:   {} ({} bytes)",
+                summary.json_path.display(),
+                summary.json_bytes
+            );
+            println!(
+                "  SQLite: {} ({} bytes, vec0={})",
+                summary.sql_path.display(),
+                summary.sql_bytes,
+                summary.include_vec0
+            );
+            Ok(())
+        }
         Commands::ExportSqlite { output, fts5_only } => {
             let pass = resolve_passphrase(pass_opt)?;
             let vault = Vault::open(vault_path, &pass).map_err(|e| e.to_string())?;
@@ -598,6 +781,80 @@ async fn run(cmd: Commands, vault_path: &Path, pass_opt: Option<&str>) -> Result
                 );
             } else {
                 print!("{sql}");
+            }
+            Ok(())
+        }
+        Commands::RotateKey { new_passphrase } => {
+            let current_pass = resolve_passphrase(pass_opt)?;
+            let next_pass = new_passphrase
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    std::env::var("SOVEREIGN_MEMORY_NEW_PASSPHRASE")
+                        .ok()
+                        .filter(|s| !s.is_empty())
+                })
+                .ok_or_else(|| {
+                    "new passphrase required: pass --new-passphrase <value> or set SOVEREIGN_MEMORY_NEW_PASSPHRASE"
+                        .to_string()
+                })?;
+
+            let mut vault = Vault::open(vault_path, &current_pass).map_err(|e| e.to_string())?;
+            let new_salt_b64 = vault
+                .rotate_passphrase(&next_pass, None)
+                .map_err(|e| e.to_string())?;
+            println!(
+                "Rotated master passphrase and atomically re-encrypted {} (new_salt_b64={new_salt_b64})",
+                vault_path.display()
+            );
+            Ok(())
+        }
+        Commands::Bench {
+            memories,
+            queries,
+            json,
+        } => {
+            let report = run_benchmark(&BenchmarkConfig {
+                memories,
+                queries,
+                kdf_params: KdfParams::owasp_default(),
+            })?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "Sovereign Memory v{} Benchmark ({}/{})",
+                    report.version, report.os, report.arch
+                );
+                println!("------------------------------------------------------------");
+                println!(
+                    "Indexing ({} memories):    {:.2} ms ({:.2} docs/sec)",
+                    report.memories_count, report.index_total_ms, report.index_docs_per_sec
+                );
+                println!(
+                    "Hybrid Search ({} queries): p50={:.2} ms | p95={:.2} ms | avg={:.2} ms (min={:.2} ms, max={:.2} ms)",
+                    report.queries_count,
+                    report.query_p50_ms,
+                    report.query_p95_ms,
+                    report.query_avg_ms,
+                    report.query_min_ms,
+                    report.query_max_ms
+                );
+                println!(
+                    "Vault Encrypt ({}):    {:.2} ms",
+                    report.encryption_cipher, report.encrypt_ms
+                );
+                println!(
+                    "Vault Decrypt ({}):    {:.2} ms",
+                    report.kdf_algorithm, report.decrypt_ms
+                );
+                println!(
+                    "Vault Disk Size:           {:.2} KB ({} bytes)",
+                    report.vault_disk_kb, report.vault_disk_bytes
+                );
+                println!("Cloud Bytes Sent:          {}", report.cloud_bytes_sent);
             }
             Ok(())
         }

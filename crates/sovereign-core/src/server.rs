@@ -96,6 +96,29 @@ pub async fn serve_loopback(addr: SocketAddr, state: AppState) -> Result<(), Str
         .map_err(|e| format!("server error: {e}"))
 }
 
+/// Runs the loopback-only Axum HTTP daemon until `shutdown` signals `true`.
+pub async fn serve_loopback_with_shutdown(
+    addr: SocketAddr,
+    state: AppState,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) -> Result<(), String> {
+    let checked = ensure_loopback_addr(addr)?;
+    let listener = tokio::net::TcpListener::bind(checked)
+        .await
+        .map_err(|e| format!("failed to bind {checked}: {e}"))?;
+    let router = build_router(state);
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async move {
+            while !*shutdown.borrow() {
+                if shutdown.changed().await.is_err() {
+                    break;
+                }
+            }
+        })
+        .await
+        .map_err(|e| format!("server error: {e}"))
+}
+
 #[derive(Serialize)]
 struct ErrorBody {
     error: String,
@@ -576,7 +599,7 @@ const FALLBACK_STUDIO_HTML: &str = r#"<!doctype html>
 </head>
 <body>
   <header>
-    <div><strong>sovereign-memory</strong> <span class="mono" style="color:var(--muted);font-size:12px;">v1.0.0 · 127.0.0.1</span></div>
+    <div><strong>sovereign-memory</strong> <span class="mono" style="color:var(--muted);font-size:12px;">v1.1.0 · 127.0.0.1</span></div>
     <div class="row">
       <span class="pill pass mono" id="cloudPill">0 BYTES SENT TO CLOUD</span>
       <span class="pill mono" id="lockPill">CHECKING VAULT...</span>

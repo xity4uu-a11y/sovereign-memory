@@ -1,10 +1,15 @@
 use crate::models::{MemoryRecord, SourceType};
 use crate::privacy::{ExclusionReason, PrivacyGuard};
+use crate::vault::Vault;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 use thiserror::Error;
+use tokio::sync::{watch, RwLock};
 
 /// Default maximum Hamming distance (out of 64 bits) treated as an unchanged/static frame.
 pub const DEFAULT_DHASH_THRESHOLD: u32 = 4;
@@ -513,6 +518,429 @@ pub fn process_captured_frame(
     }
 }
 
+/// Detects the active foreground application name and window title per OS without capturing pixels.
+/// Returns `None` gracefully in headless or CI environments without failing.
+pub fn detect_active_window() -> Option<(String, String)> {
+    match std::env::consts::OS {
+        "windows" => detect_active_window_windows(),
+        "macos" => detect_active_window_macos(),
+        _ => detect_active_window_linux(),
+    }
+}
+
+/// Detects the active foreground window title cleanly per OS:
+/// - Windows: PowerShell Win32 foreground window (`GetForegroundWindow` / `GetWindowText`) with main-window fallback
+/// - macOS: `osascript` frontmost application process and window title
+/// - Linux: `xdotool` active window name with `xprop` `_NET_ACTIVE_WINDOW` fallback
+///
+/// Returns `None` gracefully in headless/CI environments without failing.
+pub fn detect_active_window_title() -> Option<String> {
+    let (app, title) = detect_active_window()?;
+    if title.is_empty() && app.is_empty() {
+        return None;
+    }
+    if app.is_empty()
+        || app.eq_ignore_ascii_case("desktop")
+        || title
+            .to_ascii_lowercase()
+            .contains(&app.to_ascii_lowercase())
+    {
+        Some(if title.is_empty() { app } else { title })
+    } else if title.is_empty() {
+        Some(app)
+    } else {
+        Some(format!("{app} - {title}"))
+    }
+}
+
+fn detect_active_window_windows() -> Option<(String, String)> {
+    let script = "\
+$ErrorActionPreference = 'SilentlyContinue'; \
+$sig = '[DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); \
+[DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n); \
+[DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);'; \
+$t = Add-Type -MemberDefinition $sig -Name 'SmemFgWin' -Namespace 'SmemWin32' -PassThru; \
+if ($t) { \
+  $h = $t::GetForegroundWindow(); \
+  if ($h -ne [IntPtr]::Zero) { \
+    $sb = New-Object System.Text.StringBuilder 512; \
+    [void]$t::GetWindowText($h, $sb, 512); \
+    $title = $sb.ToString().Trim(); \
+    $pidOut = 0; \
+    [void]$t::GetWindowThreadProcessId($h, [ref]$pidOut); \
+    $proc = if ($pidOut -gt 0) { (Get-Process -Id $pidOut).ProcessName } else { '' }; \
+    if ($title -ne '' -or $proc -ne '') { Write-Output ($proc + '|' + $title); exit 0 } \
+  } \
+}; \
+$p = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -ne '' } | Select-Object -First 1; \
+if ($p) { Write-Output ($p.ProcessName + '|' + $p.MainWindowTitle) }";
+
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_pipe_window_output(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn detect_active_window_macos() -> Option<(String, String)> {
+    let output = Command::new("osascript")
+        .args([
+            "-e",
+            "tell application \"System Events\" to get {name, title of front window} of first application process whose frontmost is true",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&output.stdout);
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some((app, title)) = trimmed.split_once(", ") {
+        let a = app.trim();
+        let t = title.trim();
+        if a.is_empty() && t.is_empty() {
+            return None;
+        }
+        return Some((
+            if a.is_empty() { "Desktop".to_string() } else { a.to_string() },
+            t.to_string(),
+        ));
+    }
+    Some(("macOS".to_string(), trimmed.to_string()))
+}
+
+fn detect_active_window_linux() -> Option<(String, String)> {
+    if let Ok(output) = Command::new("xdotool")
+        .args(["getactivewindow", "getwindowname"])
+        .output()
+    {
+        if output.status.success() {
+            let title = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !title.is_empty() {
+                return Some(("Linux Desktop".to_string(), title));
+            }
+        }
+    }
+
+    let root_out = Command::new("xprop")
+        .args(["-root", "_NET_ACTIVE_WINDOW"])
+        .output()
+        .ok()?;
+    if !root_out.status.success() {
+        return None;
+    }
+    let win_id = parse_xprop_active_window_id(&String::from_utf8_lossy(&root_out.stdout))?;
+    let name_out = Command::new("xprop")
+        .args(["-id", &win_id, "WM_NAME"])
+        .output()
+        .ok()?;
+    if !name_out.status.success() {
+        return None;
+    }
+    let title = parse_xprop_wm_name(&String::from_utf8_lossy(&name_out.stdout))?;
+    Some(("Linux Desktop".to_string(), title))
+}
+
+fn parse_pipe_window_output(raw: &str) -> Option<(String, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some((app, title)) = trimmed.split_once('|') {
+        let a = app.trim();
+        let t = title.trim();
+        if a.is_empty() && t.is_empty() {
+            return None;
+        }
+        Some((
+            if a.is_empty() { "Desktop".to_string() } else { a.to_string() },
+            t.to_string(),
+        ))
+    } else {
+        Some(("Desktop".to_string(), trimmed.to_string()))
+    }
+}
+
+fn parse_xprop_active_window_id(raw: &str) -> Option<String> {
+    let candidate = raw
+        .split_whitespace()
+        .rev()
+        .find(|tok| tok.starts_with("0x"))?
+        .trim_end_matches(',');
+    if candidate == "0x0" {
+        return None;
+    }
+    Some(candidate.to_string())
+}
+
+fn parse_xprop_wm_name(raw: &str) -> Option<String> {
+    let (_, rhs) = raw.split_once('=')?;
+    let trimmed = rhs.trim();
+    let stripped = trimmed
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(trimmed)
+        .trim();
+    if stripped.is_empty() {
+        return None;
+    }
+    Some(stripped.to_string())
+}
+
+/// Configuration for the continuous local screen-capture daemon loop.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CaptureLoopConfig {
+    pub interval_secs: u64,
+    pub max_frames: Option<usize>,
+    pub ocr_lang: String,
+    pub dhash_threshold: u32,
+}
+
+impl Default for CaptureLoopConfig {
+    fn default() -> Self {
+        Self {
+            interval_secs: 5,
+            max_frames: None,
+            ocr_lang: "eng".to_string(),
+            dhash_threshold: DEFAULT_DHASH_THRESHOLD,
+        }
+    }
+}
+
+/// Telemetry counters returned when `run_capture_loop` finishes cleanly.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureLoopStats {
+    pub ticks: usize,
+    pub captured: usize,
+    pub skipped_static: usize,
+    pub skipped_paused: usize,
+    pub excluded_by_privacy: usize,
+    pub errors: usize,
+}
+
+static LOOP_CAPTURE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Captures a single frame from the OS display, runs `PrivacyGuard` + `dHash` dedup BEFORE OCR,
+/// invokes local Tesseract OCR, scrubs PII, and deletes the temporary bitmap immediately.
+pub fn capture_os_frame_and_process(
+    ocr_lang: &str,
+    dedup: &mut FrameDeduplicator,
+    guard: &PrivacyGuard,
+) -> Result<CaptureOutcome, CaptureError> {
+    let seq = LOOP_CAPTURE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_img = std::env::temp_dir().join(format!(
+        "sovereign-memory-loop-{}-{}.bmp",
+        std::process::id(),
+        seq
+    ));
+
+    let artifact = capture_screen_to_file(&tmp_img)?;
+
+    // Post-capture double-check in case window focus changed during capture.
+    if let Some(reason) = guard.should_exclude(&artifact.app_name, &artifact.window_title, None) {
+        let _ = std::fs::remove_file(&artifact.image_path);
+        return Ok(CaptureOutcome::ExcludedByPrivacy {
+            app_name: artifact.app_name,
+            window_title: artifact.window_title,
+            reason,
+        });
+    }
+
+    // Deduplicate via dHash BEFORE spending CPU cycles on OCR.
+    let (should_keep, dist) = dedup.evaluate(artifact.dhash);
+    if !should_keep {
+        let _ = std::fs::remove_file(&artifact.image_path);
+        return Ok(CaptureOutcome::SkippedStatic {
+            dhash: artifact.dhash,
+            hamming_distance: dist.unwrap_or(0),
+            threshold: dedup.threshold,
+        });
+    }
+
+    let ocr_res = run_tesseract_ocr(&artifact.image_path, ocr_lang);
+    let _ = std::fs::remove_file(&artifact.image_path);
+
+    let (raw_text, ocr_engine) = match ocr_res {
+        Ok(res) if !res.text.trim().is_empty() => (res.text, res.engine),
+        Ok(_) => (
+            format!(
+                "Active window snapshot: {} - {}",
+                artifact.app_name, artifact.window_title
+            ),
+            "tesseract-empty-fallback".to_string(),
+        ),
+        Err(err) => (
+            format!(
+                "[OCR unavailable locally: {err}] Window captured: {} - {}",
+                artifact.app_name, artifact.window_title
+            ),
+            "offline-metadata-fallback".to_string(),
+        ),
+    };
+
+    let scrubbed = guard.scrub_text(&raw_text);
+    let mut record = MemoryRecord::new(
+        SourceType::ScreenOcr,
+        Utc::now(),
+        &artifact.app_name,
+        &artifact.window_title,
+        &artifact.window_title,
+        scrubbed.cleaned,
+        None,
+        Some(format!("dhash:0x{:016x}", artifact.dhash)),
+        vec!["screen_ocr".to_string(), ocr_engine.clone()],
+    );
+    record.dhash = Some(artifact.dhash);
+    record.redactions_applied = scrubbed.redactions;
+
+    Ok(CaptureOutcome::Captured {
+        record: Box::new(record),
+        dhash: artifact.dhash,
+        hamming_distance: dist,
+        ocr_engine,
+    })
+}
+
+/// Runs the continuous local capture daemon:
+/// 1. Inspects active window title against `PrivacyGuard` BEFORE capturing any pixel.
+/// 2. Captures -> `dHash` dedup -> local `tesseract` OCR -> PII scrub -> encrypted `.smem` commit.
+/// 3. Sleeps cleanly until the next interval and shuts down gracefully on `shutdown` signal.
+pub async fn run_capture_loop(
+    vault: Arc<RwLock<Vault>>,
+    config: CaptureLoopConfig,
+    shutdown: watch::Receiver<bool>,
+) -> CaptureLoopStats {
+    run_capture_loop_with(
+        vault,
+        config,
+        detect_active_window,
+        capture_os_frame_and_process,
+        shutdown,
+    )
+    .await
+}
+
+/// Testable core implementation of `run_capture_loop` with injectable window-probe and capture callbacks.
+pub async fn run_capture_loop_with<W, C>(
+    vault: Arc<RwLock<Vault>>,
+    config: CaptureLoopConfig,
+    mut window_probe: W,
+    mut capture_fn: C,
+    mut shutdown: watch::Receiver<bool>,
+) -> CaptureLoopStats
+where
+    W: FnMut() -> Option<(String, String)>,
+    C: FnMut(&str, &mut FrameDeduplicator, &PrivacyGuard) -> Result<CaptureOutcome, CaptureError>,
+{
+    let mut stats = CaptureLoopStats::default();
+    let mut dedup = FrameDeduplicator::new(config.dhash_threshold);
+    let interval = Duration::from_secs(config.interval_secs);
+
+    loop {
+        if let Some(max) = config.max_frames {
+            if stats.ticks >= max {
+                break;
+            }
+        }
+        if *shutdown.borrow() {
+            break;
+        }
+
+        stats.ticks += 1;
+
+        // Snapshot PrivacyGuard and pause state without holding the vault lock during OS I/O.
+        let guard_opt = {
+            let v = vault.read().await;
+            if !v.is_unlocked() || v.is_capture_paused() {
+                None
+            } else {
+                v.privacy_guard().ok().cloned()
+            }
+        };
+
+        let Some(guard) = guard_opt else {
+            stats.skipped_paused += 1;
+            if reached_limit_or_shutdown(&config, &stats, &shutdown) {
+                break;
+            }
+            if wait_interval_or_shutdown(interval, &mut shutdown).await {
+                break;
+            }
+            continue;
+        };
+
+        // 1. Pre-capture active-window inspection BEFORE capturing any pixel.
+        if let Some((app_name, window_title)) = window_probe() {
+            if guard.should_exclude(&app_name, &window_title, None).is_some() {
+                stats.excluded_by_privacy += 1;
+                if reached_limit_or_shutdown(&config, &stats, &shutdown) {
+                    break;
+                }
+                if wait_interval_or_shutdown(interval, &mut shutdown).await {
+                    break;
+                }
+                continue;
+            }
+        }
+
+        // 2. Capture -> dHash dedup -> OCR -> PII scrub.
+        match capture_fn(&config.ocr_lang, &mut dedup, &guard) {
+            Ok(CaptureOutcome::Captured { record, .. }) => {
+                let mut v = vault.write().await;
+                match v.add_records(vec![*record]) {
+                    Ok((inserted, _)) => stats.captured += inserted,
+                    Err(_) => stats.errors += 1,
+                }
+            }
+            Ok(CaptureOutcome::SkippedStatic { .. }) => {
+                stats.skipped_static += 1;
+            }
+            Ok(CaptureOutcome::ExcludedByPrivacy { .. }) => {
+                stats.excluded_by_privacy += 1;
+            }
+            Err(_) => {
+                stats.errors += 1;
+            }
+        }
+
+        if reached_limit_or_shutdown(&config, &stats, &shutdown) {
+            break;
+        }
+        if wait_interval_or_shutdown(interval, &mut shutdown).await {
+            break;
+        }
+    }
+
+    stats
+}
+
+fn reached_limit_or_shutdown(
+    config: &CaptureLoopConfig,
+    stats: &CaptureLoopStats,
+    shutdown: &watch::Receiver<bool>,
+) -> bool {
+    if *shutdown.borrow() {
+        return true;
+    }
+    config.max_frames.is_some_and(|max| stats.ticks >= max)
+}
+
+async fn wait_interval_or_shutdown(
+    interval: Duration,
+    shutdown: &mut watch::Receiver<bool>,
+) -> bool {
+    tokio::select! {
+        _ = tokio::time::sleep(interval) => false,
+        res = shutdown.changed() => res.is_err() || *shutdown.borrow(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -615,5 +1043,106 @@ mod tests {
         let caps = probe_environment();
         assert!(!caps.os.is_empty());
         assert!(!caps.screen_capture_backend.is_empty());
+    }
+
+    #[test]
+    fn active_window_parsers_and_probe_handle_all_os_formats() {
+        assert_eq!(
+            parse_pipe_window_output("Code|capture.rs - sovereign-memory\r\n"),
+            Some(("Code".to_string(), "capture.rs - sovereign-memory".to_string()))
+        );
+        assert_eq!(parse_pipe_window_output("   \n"), None);
+        assert_eq!(
+            parse_xprop_active_window_id("_NET_ACTIVE_WINDOW(WINDOW): window id # 0x4200007"),
+            Some("0x4200007".to_string())
+        );
+        assert_eq!(
+            parse_xprop_active_window_id("_NET_ACTIVE_WINDOW(WINDOW): window id # 0x0"),
+            None
+        );
+        assert_eq!(
+            parse_xprop_wm_name("WM_NAME(STRING) = \"Firefox - Async Rust\""),
+            Some("Firefox - Async Rust".to_string())
+        );
+        // Should never panic even in headless or non-GUI environments.
+        let _ = detect_active_window_title();
+    }
+
+    #[tokio::test]
+    async fn capture_loop_checks_privacy_before_capture_dedups_static_and_seals_vault() {
+        use crate::crypto::KdfParams;
+        use std::sync::atomic::AtomicUsize;
+        use tempfile::tempdir;
+
+        let dir = tempdir().unwrap();
+        let vault_path = dir.path().join("loop.smem");
+        let vault = Vault::init(&vault_path, "loop-pass", KdfParams::fast_for_test(), false)
+            .expect("vault init");
+        let shared = Arc::new(RwLock::new(vault));
+
+        let (_tx, rx) = watch::channel(false);
+        let windows = [
+            Some(("1Password".to_string(), "Personal Vault".to_string())),
+            Some(("VS Code".to_string(), "capture.rs - sovereign-memory".to_string())),
+            Some(("VS Code".to_string(), "capture.rs - sovereign-memory".to_string())),
+            Some(("Firefox".to_string(), "Async Rust Docs".to_string())),
+        ];
+        let mut win_idx = 0usize;
+        let capture_calls = Arc::new(AtomicUsize::new(0));
+        let capture_calls_ref = Arc::clone(&capture_calls);
+
+        let frames = [
+            ("VS Code", "capture.rs - sovereign-memory", 0xAAAA_BBBB_0000_0001u64, "fn main() { password=demo_loop_secret }"),
+            ("VS Code", "capture.rs - sovereign-memory", 0xAAAA_BBBB_0000_0001u64, "unchanged static frame"),
+            ("Firefox", "Async Rust Docs", 0x5555_4444_FFFF_FFFEu64, "Pin<Box<T>> and Tokio work-stealing"),
+        ];
+        let mut frame_idx = 0usize;
+
+        let stats = run_capture_loop_with(
+            Arc::clone(&shared),
+            CaptureLoopConfig {
+                interval_secs: 0,
+                max_frames: Some(4),
+                ocr_lang: "eng".to_string(),
+                dhash_threshold: 4,
+            },
+            || {
+                let item = windows[win_idx].clone();
+                win_idx += 1;
+                item
+            },
+            |_lang, dedup, guard| {
+                capture_calls_ref.fetch_add(1, Ordering::SeqCst);
+                let (app, win, dhash, text) = frames[frame_idx];
+                frame_idx += 1;
+                Ok(process_captured_frame(
+                    app,
+                    win,
+                    dhash,
+                    text,
+                    "mock-ocr",
+                    dedup,
+                    guard,
+                ))
+            },
+            rx,
+        )
+        .await;
+
+        assert_eq!(stats.ticks, 4);
+        assert_eq!(stats.excluded_by_privacy, 1);
+        // Tick 1 was 1Password -> capture callback MUST NOT be called for tick 1 (only ticks 2, 3, 4).
+        assert_eq!(capture_calls.load(Ordering::SeqCst), 3);
+        assert_eq!(stats.skipped_static, 1);
+        assert_eq!(stats.captured, 2);
+        assert_eq!(stats.errors, 0);
+
+        // Verify persisted encrypted vault contains both scrubbed records and zero plaintext secrets.
+        let reopened = Vault::open(&vault_path, "loop-pass").expect("reopen loop vault");
+        let records = reopened.records().unwrap();
+        assert_eq!(records.len(), 2);
+        assert!(records[0].content.contains("[REDACTED:PASSWORD]"));
+        assert!(!records[0].content.contains("demo_loop_secret"));
+        assert!(records[1].content.contains("Tokio work-stealing"));
     }
 }

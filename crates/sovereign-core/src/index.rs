@@ -2,7 +2,7 @@ use crate::models::{MemoryRecord, SourceType};
 use chrono::{DateTime, Datelike, Duration, NaiveTime, TimeZone, Utc, Weekday};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -54,6 +54,26 @@ pub fn tokenize(text: &str) -> Vec<String> {
         tokens.push(current);
     }
     tokens
+}
+
+fn scan_tokens<F: FnMut(&str)>(text: &str, buf: &mut String, mut on_token: F) {
+    buf.clear();
+    for ch in text.chars() {
+        if ch.is_alphanumeric() || ch == '_' || ch == '-' {
+            for lower in ch.to_lowercase() {
+                buf.push(lower);
+            }
+        } else if !buf.is_empty() {
+            if buf.len() >= 2 {
+                on_token(buf.as_str());
+            }
+            buf.clear();
+        }
+    }
+    if buf.len() >= 2 {
+        on_token(buf.as_str());
+    }
+    buf.clear();
 }
 
 pub fn tokenize_query(text: &str) -> Vec<String> {
@@ -392,66 +412,84 @@ pub fn search_memories(
         };
     }
 
-    // 1. Prepare corpus statistics for BM25 (k1 = 1.5, b = 0.75).
-    let mut doc_tokens: Vec<Vec<String>> = Vec::with_capacity(candidates.len());
-    let mut title_tokens: Vec<HashSet<String>> = Vec::with_capacity(candidates.len());
-    let mut df: HashMap<String, usize> = HashMap::new();
-    let mut total_len = 0usize;
-
-    for rec in &candidates {
-        let combined = format!(
-            "{} {} {} {} {}",
-            rec.title,
-            rec.window_title,
-            rec.app_name,
-            rec.tags.join(" "),
-            rec.content
-        );
-        let toks = tokenize(&combined);
-        total_len += toks.len();
-        let unique: HashSet<String> = toks.iter().cloned().collect();
-        for term in unique {
-            *df.entry(term).or_insert(0) += 1;
+    // 1. Prepare corpus statistics for BM25 (k1 = 1.5, b = 0.75) using a zero-allocation
+    // streaming tokenizer that tracks exact document lengths, title matches, and query-term counts.
+    let mut unique_qterms: Vec<&str> = Vec::with_capacity(query_terms.len());
+    let mut qterm_slot: HashMap<&str, usize> = HashMap::with_capacity(query_terms.len());
+    for qt in &query_terms {
+        if !qterm_slot.contains_key(qt.as_str()) {
+            let slot = unique_qterms.len();
+            unique_qterms.push(qt.as_str());
+            qterm_slot.insert(qt.as_str(), slot);
         }
-        let t_set: HashSet<String> = tokenize(&format!("{} {}", rec.title, rec.window_title))
-            .into_iter()
-            .collect();
-        title_tokens.push(t_set);
-        doc_tokens.push(toks);
+    }
+    let q_count = unique_qterms.len();
+    let n_cands = candidates.len();
+
+    let mut doc_lens = vec![0usize; n_cands];
+    let mut doc_tf = vec![0u32; n_cands * q_count];
+    let mut doc_in_title = vec![false; n_cands * q_count];
+    let mut df = vec![0usize; q_count];
+    let mut total_len = 0usize;
+    let mut term_buf = String::with_capacity(64);
+
+    for (idx, rec) in candidates.iter().enumerate() {
+        let base = idx * q_count;
+        let mut dl = 0usize;
+
+        let mut scan_field = |field: &str, is_title: bool| {
+            scan_tokens(field, &mut term_buf, |tok| {
+                dl += 1;
+                if let Some(&slot) = qterm_slot.get(tok) {
+                    let cell = base + slot;
+                    if doc_tf[cell] == 0 {
+                        df[slot] += 1;
+                    }
+                    doc_tf[cell] = doc_tf[cell].saturating_add(1);
+                    if is_title {
+                        doc_in_title[cell] = true;
+                    }
+                }
+            });
+        };
+
+        scan_field(&rec.title, true);
+        scan_field(&rec.window_title, true);
+        scan_field(&rec.app_name, false);
+        for tag in &rec.tags {
+            scan_field(tag, false);
+        }
+        scan_field(&rec.content, false);
+
+        doc_lens[idx] = dl;
+        total_len += dl;
     }
 
-    let n_docs = candidates.len() as f64;
+    let n_docs = n_cands as f64;
     let avgdl = (total_len as f64 / n_docs).max(1.0);
     let k1 = 1.5f64;
     let b = 0.75f64;
 
     // 2. Compute BM25 scores and 128-dim cosine similarity scores.
     let q_embedding = embed_text(&effective_query);
-    let mut bm25_scores = vec![0.0f64; candidates.len()];
-    let mut vec_scores = vec![0.0f64; candidates.len()];
+    let mut bm25_scores = vec![0.0f64; n_cands];
+    let mut vec_scores = vec![0.0f64; n_cands];
 
     for (idx, rec) in candidates.iter().enumerate() {
-        let toks = &doc_tokens[idx];
-        let dl = toks.len() as f64;
-        let mut tf_map: HashMap<&str, usize> = HashMap::new();
-        for t in toks {
-            *tf_map.entry(t.as_str()).or_insert(0) += 1;
-        }
+        let base = idx * q_count;
+        let dl = doc_lens[idx] as f64;
 
         let mut score = 0.0f64;
         for qterm in &query_terms {
-            let tf = *tf_map.get(qterm.as_str()).unwrap_or(&0) as f64;
+            let slot = qterm_slot[qterm.as_str()];
+            let tf = f64::from(doc_tf[base + slot]);
             if tf <= 0.0 {
                 continue;
             }
-            let doc_freq = *df.get(qterm).unwrap_or(&0) as f64;
+            let doc_freq = df[slot] as f64;
             let idf = ((n_docs - doc_freq + 0.5) / (doc_freq + 0.5) + 1.0).ln();
             let norm_tf = (tf * (k1 + 1.0)) / (tf + k1 * (1.0 - b + b * (dl / avgdl)));
-            let title_boost = if title_tokens[idx].contains(qterm) {
-                1.6
-            } else {
-                1.0
-            };
+            let title_boost = if doc_in_title[base + slot] { 1.6 } else { 1.0 };
             score += idf * norm_tf * title_boost;
         }
         bm25_scores[idx] = score;

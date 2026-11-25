@@ -33,6 +33,17 @@ pub enum VaultError {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportBundleSummary {
+    pub out_dir: PathBuf,
+    pub json_path: PathBuf,
+    pub json_bytes: u64,
+    pub sql_path: PathBuf,
+    pub sql_bytes: u64,
+    pub total_memories: usize,
+    pub include_vec0: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VaultPayload {
     pub schema_version: u32,
     pub created_at: DateTime<Utc>,
@@ -167,6 +178,81 @@ impl Vault {
     /// Immediately locks the vault and wipes the 256-bit key from RAM (`SecretKey::drop`).
     pub fn lock(&mut self) {
         self.unlocked = None;
+    }
+
+    /// Rotates the master passphrase by deriving a fresh Argon2id salt & 256-bit symmetric key,
+    /// wiping the previous RAM key on drop, and atomically re-encrypting the vault on disk with
+    /// a brand-new 96-bit AES-256-GCM nonce. Returns the new base64 salt fingerprint.
+    pub fn rotate_passphrase(
+        &mut self,
+        new_passphrase: &str,
+        new_kdf_params: Option<KdfParams>,
+    ) -> Result<String, VaultError> {
+        let state = self.unlocked.as_mut().ok_or(VaultError::Locked)?;
+        let params = new_kdf_params.unwrap_or(state.kdf_params);
+        let mut new_salt = [0u8; SALT_LEN];
+        OsRng.fill_bytes(&mut new_salt);
+        let new_key = crypto::derive_key(new_passphrase.as_bytes(), &new_salt, params)?;
+
+        // Assigning `new_key` drops the previous `SecretKey`, triggering `zero_bytes()` in RAM.
+        state.key = new_key;
+        state.salt = new_salt;
+        state.kdf_params = params;
+        state.payload.updated_at = Utc::now();
+
+        self.save()?;
+        Ok(STANDARD_NO_PAD.encode(new_salt))
+    }
+
+    /// Exports 100% of the unlocked vault to `out_dir` as both `memories.json` and
+    /// `sovereign_memory.sql` (FTS5 + optional `sqlite-vec` `vec0` DDL & rows) so users
+    /// can leave or migrate at any time with zero lock-in.
+    pub fn export_all(
+        &self,
+        out_dir: &Path,
+        include_vec0: bool,
+    ) -> Result<ExportBundleSummary, VaultError> {
+        let state = self.unlocked.as_ref().ok_or(VaultError::Locked)?;
+        fs::create_dir_all(out_dir)?;
+
+        #[derive(Serialize)]
+        struct PortableJsonBundle<'a> {
+            exported_at: DateTime<Utc>,
+            sovereign_memory_version: &'static str,
+            schema_version: u32,
+            total_memories: usize,
+            cloud_bytes_sent: u64,
+            privacy_config: &'a PrivacyConfig,
+            records: &'a [MemoryRecord],
+        }
+
+        let bundle = PortableJsonBundle {
+            exported_at: Utc::now(),
+            sovereign_memory_version: crate::VERSION,
+            schema_version: state.payload.schema_version,
+            total_memories: state.payload.records.len(),
+            cloud_bytes_sent: 0,
+            privacy_config: &state.payload.privacy_config,
+            records: &state.payload.records,
+        };
+
+        let json_path = out_dir.join("memories.json");
+        let json_bytes_vec = serde_json::to_vec_pretty(&bundle)?;
+        fs::write(&json_path, &json_bytes_vec)?;
+
+        let sql_path = out_dir.join("sovereign_memory.sql");
+        let sql_text = crate::index::export_sqlite_sql(&state.payload.records, include_vec0);
+        fs::write(&sql_path, sql_text.as_bytes())?;
+
+        Ok(ExportBundleSummary {
+            out_dir: out_dir.to_path_buf(),
+            json_path,
+            json_bytes: json_bytes_vec.len() as u64,
+            sql_path,
+            sql_bytes: sql_text.len() as u64,
+            total_memories: state.payload.records.len(),
+            include_vec0,
+        })
     }
 
     pub fn set_capture_paused(&mut self, paused: bool) -> Result<bool, VaultError> {
@@ -787,5 +873,60 @@ mod tests {
         let removed_docs = reopened.delete_by_source(SourceType::Document).unwrap();
         assert_eq!(removed_docs, 1);
         assert_eq!(reopened.records().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn rotate_passphrase_reencrypts_with_new_salt_and_invalidates_old_passphrase() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("rotate.smem");
+
+        let mut vault =
+            Vault::init(&path, "old-master-pass", KdfParams::fast_for_test(), false).unwrap();
+        vault.seed_demo_memories().unwrap();
+        let (hdr_before, salt_before) = vault.inspect_header().unwrap();
+
+        let salt_after = vault
+            .rotate_passphrase("new-strong-master-pass", None)
+            .expect("passphrase rotation succeeds");
+        let (hdr_after, _) = vault.inspect_header().unwrap();
+
+        assert_ne!(salt_before, salt_after);
+        assert_ne!(hdr_before.salt, hdr_after.salt);
+        assert_ne!(hdr_before.nonce, hdr_after.nonce);
+
+        // Old passphrase MUST fail authentication.
+        assert!(Vault::open(&path, "old-master-pass").is_err());
+
+        // New passphrase MUST unlock all 24 records intact.
+        let reopened = Vault::open(&path, "new-strong-master-pass").expect("new passphrase unlocks");
+        assert_eq!(reopened.records().unwrap().len(), 24);
+    }
+
+    #[test]
+    fn export_all_writes_json_and_sqlite_bundle() {
+        let dir = tempdir().unwrap();
+        let vault_path = dir.path().join("export.smem");
+        let export_dir = dir.path().join("exported");
+
+        let mut vault =
+            Vault::init(&vault_path, "export-pass", KdfParams::fast_for_test(), false).unwrap();
+        vault.seed_demo_memories().unwrap();
+
+        let summary = vault.export_all(&export_dir, true).expect("export bundle");
+        assert_eq!(summary.total_memories, 24);
+        assert!(summary.json_path.exists());
+        assert!(summary.sql_path.exists());
+        assert!(summary.json_bytes > 500);
+        assert!(summary.sql_bytes > 500);
+
+        let json_raw = fs::read_to_string(&summary.json_path).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json_raw).unwrap();
+        assert_eq!(parsed["total_memories"], 24);
+        assert_eq!(parsed["cloud_bytes_sent"], 0);
+        assert_eq!(parsed["records"].as_array().unwrap().len(), 24);
+
+        let sql_raw = fs::read_to_string(&summary.sql_path).unwrap();
+        assert!(sql_raw.contains("USING fts5"));
+        assert!(sql_raw.contains("USING vec0"));
     }
 }

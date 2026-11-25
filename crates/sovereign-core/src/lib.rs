@@ -1,4 +1,5 @@
 pub mod ai_qa;
+pub mod bench;
 pub mod capture;
 pub mod crypto;
 pub mod index;
