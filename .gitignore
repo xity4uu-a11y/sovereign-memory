@@ -1,0 +1,33 @@
+# Build artifacts
+/target/
+**/target/
+/dist/
+ui/dist/
+ui/node_modules/
+node_modules/
+
+# Vault & runtime data
+*.smem
+*.smem.tmp*
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Secrets & environment
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*.log
