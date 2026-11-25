@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Sovereign Memory icon">
+  <rect width="512" height="512" rx="112" fill="#0E1015"/>
+  <rect x="16" y="16" width="480" height="480" rx="100" fill="none" stroke="#262C38" stroke-width="8"/>
+  <path d="M256 96 L388 148 V264 C388 344 332 404 256 428 C180 404 124 344 124 264 V148 Z" fill="#151922" stroke="#E5E7EB" stroke-width="14" stroke-linejoin="round"/>
+  <line x1="178" y1="246" x2="334" y2="246" stroke="#6B7280" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="204" cy="246" r="16" fill="#F3F4F6"/>
+  <circle cx="256" cy="246" r="16" fill="#4B9B76"/>
+  <circle cx="308" cy="246" r="16" fill="#9CA3AF"/>
+  <line x1="202" y1="306" x2="310" y2="306" stroke="#9CA3AF" stroke-width="10" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,21 @@
+[package]
+name = "sovereign-memory-desktop"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "Tauri v2 desktop control panel for Sovereign Memory"
+
+[lib]
+name = "sovereign_memory_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std", "now", "serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sovereign-core = { path = "../crates/sovereign-core" }
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["sync"] }
