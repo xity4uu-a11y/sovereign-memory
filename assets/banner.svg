@@ -38,7 +38,7 @@
   <!-- Main Wordmark & Positioning -->
   <text x="138" y="132" fill="#F9FAFB" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="42" font-weight="600" letter-spacing="-0.8">sovereign-memory</text>
   <rect x="526" y="106" width="66" height="24" rx="5" fill="#1A1E26" stroke="#2F3542" stroke-width="1"/>
-  <text x="559" y="122" text-anchor="middle" fill="#D1D5DB" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11.5">v1.0.0</text>
+  <text x="559" y="122" text-anchor="middle" fill="#D1D5DB" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11.5">v1.1.0</text>
 
   <text x="138" y="168" fill="#D1D5DB" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif" font-size="18.5" font-weight="400">Your computer remembers everything. For you. Not for Microsoft. Not for Google. For YOU.</text>
   <text x="138" y="196" fill="#8B94A3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif" font-size="14">Encrypted local-first digital memory in Rust, Tauri v2, SQLite FTS5 / sqlite-vec, and loopback Ollama.</text>

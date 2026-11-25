@@ -6,29 +6,51 @@
 
 > **Your computer remembers everything. For you. Not for Microsoft. Not for Google. For YOU.**
 
-**Sovereign Memory (`v1.0.0`)** is a standalone, pure-Rust + Tauri v2 local-first digital memory engine and timeline search studio. It indexes what you read, write, commit, run in your terminal, and opt into recording — sealing everything inside an **Argon2id + AES-256-GCM** encrypted `.smem` vault on your own disk with **strictly zero cloud egress**.
+**Sovereign Memory (`v1.1.0`)** is a standalone, pure-Rust + Tauri v2 local-first digital memory engine and timeline search studio. It indexes what you read, write, commit, run in your terminal, and opt into recording — sealing everything inside an **Argon2id + AES-256-GCM** encrypted `.smem` vault on your own disk with **strictly zero cloud egress**.
+
+---
+
+## Comparison: Microsoft Recall vs. Rewind.ai vs. Sovereign Memory
+
+| Criteria | Microsoft Recall | Rewind.ai (Limitless) | Sovereign Memory (`v1.1.0`) |
+| :--- | :--- | :--- | :--- |
+| **Price** | Bundled (requires Copilot+ NPU PC) | `$19/month` (`$228/year`) | **`$0` forever (MIT License)** |
+| **Source** | Closed-source proprietary | Closed-source proprietary | **100% open-source Rust + TypeScript** |
+| **Data** | Proprietary OS recall store (Windows 11 only) | Proprietary macOS store + cloud AI options | **Portable `.smem` + 1-command JSON / SQLite FTS5 + `sqlite-vec` export (Win/macOS/Linux)** |
+| **Encryption** | Initially plaintext SQLite; OS/TPM-managed | Relies on OS FileVault | **Argon2id (`m=19456 KiB, t=2, p=1`) + AES-256-GCM + 48-byte Header AAD + `rotate-key` + RAM key zeroing** |
+| **Trust** | Trust Microsoft OS telemetry & updates | Trust closed vendor & cloud endpoints | **Verify every line of `crypto.rs` & `privacy.rs`; hard loopback lock (`0 bytes sent to cloud`)** |
+
+Deep-dive technical comparisons:
+- [Sovereign Memory vs. Microsoft Recall](docs/vs-microsoft-recall.md)
+- [Sovereign Memory vs. Rewind.ai](docs/vs-rewind-ai.md)
+- [Why I Built Sovereign Memory After Microsoft Recall Scared Me](docs/launch-blog-post.md)
 
 ---
 
 ## 15-Second Architecture Walkthrough
 
 <p align="center">
-  <img src="assets/demo-recall-search.svg" alt="15-second animated demo showing Screen Capture with dHash deduplication, Local OCR and PII scrubbing, AES-256-GCM encrypted indexing, and Natural Language Search returning exact timestamped provenance in 1.1ms with 0 bytes sent to cloud" width="100%" />
+  <img src="assets/demo-recall-search.svg" alt="15-second animated demo showing Screen Capture with dHash deduplication, Local OCR and PII scrubbing, AES-256-GCM encrypted indexing, and Natural Language Search returning exact timestamped provenance with 0 bytes sent to cloud" width="100%" />
 </p>
 
-<!-- Drop-in screencast slot: replace with `assets/demo.gif` when capturing desktop footage -->
+<!-- Drop-in screencast slot: replace with `assets/demo.gif` using docs/launch-checklist.md -->
 
 ---
 
-## Why This Exists
+## Measured Benchmarks (`5,000` Real Memories on Laptop CPU)
 
-Three broken paradigms led to Sovereign Memory:
+Measured directly with the compiled `v1.1.0` release binary (`sovereign-memory bench --memories 5000`) on an `Intel Core i5-8365U @ 1.60GHz` (`windows/x86_64`):
 
-1. **Microsoft Recall's security disaster.** Microsoft proved people genuinely want instant recall of everything they saw on screen — and immediately terrified the entire security community by dumping unencrypted OCR histories into plaintext SQLite databases tied to a closed-source OS ecosystem.
-2. **Rewind.ai's `$19/mo` paywall and closed-source lock-in.** Paying a recurring subscription to hand proprietary closed-source software continuous access to your screen, audio, and work history is a non-starter for engineers, founders, researchers, and security teams.
-3. **The "Second Brain" manual note-taking tax.** Tools like Obsidian, Notion, and Roam are powerful, yet 90% of what you actually need to recall — the Rust async article you skimmed last Tuesday, the exact `git` refactor you wrote two weeks ago, the Client X invoice path, or the terminal command that fixed production — was never manually filed into a folder.
+| Benchmark | Measured (`5,000` Memories) |
+| :--- | :--- |
+| **Indexing Throughput** (PII scrub + SHA-256 + 128-dim embeddings) | **`20,993.65 docs/sec`** (`238.17 ms` total) |
+| **100 Hybrid BM25 + 128-dim Cosine RRF Queries** | **`p50: 32.19 ms`** \| **`p95: 52.68 ms`** \| **`avg: 28.09 ms`** (`min: 1.35 ms`) |
+| **Full Vault Seal** (`Argon2id` + `AES-256-GCM` + disk write) | **`114.47 ms`** |
+| **Full Vault Unlock** (`Argon2id m=19456KiB, t=2, p=1` + `AES-256-GCM`) | **`161.04 ms`** |
+| **Encrypted `.smem` Disk Size** (`5,000` records + vectors) | **`9,022.26 KB`** (`~1.80 KB / memory`) |
+| **Cloud Bytes Sent** | **`0`** |
 
-Sovereign Memory bridges the gap with open-source, auditable Rust cryptography and zero external network dependencies.
+Full reproducible command, methodology, and raw output: **[docs/benchmarks.md](docs/benchmarks.md)**.
 
 ---
 
@@ -36,27 +58,28 @@ Sovereign Memory bridges the gap with open-source, auditable Rust cryptography a
 
 ```mermaid
 flowchart LR
-    A["Local Capture (dHash + Tesseract OCR)"] --> P["Privacy Shield (App Blocklist + Luhn/PII Scrubber)"]
-    B["Multi-Source Ingestors (Docs, Git, Bookmarks, Terminal, Opt-In VTT/SRT)"] --> P
+    W["Active Window Title Check (Pre-Capture)"] --> P["Privacy Shield (App Blocklist + Luhn/PII Scrubber)"]
+    A["Continuous Capture Loop (dHash + Tesseract OCR)"] --> P
+    B["Multi-Source Ingestors (Docs, PDF, Git, Bookmarks, Terminal, Opt-In VTT/SRT)"] --> P
     P --> V["Encrypted .smem Vault (Argon2id + AES-256-GCM + AAD)"]
-    V --> I["Hybrid Index (BM25 + 128-Dim Semantic Vector RRF)"]
-    I --> S["On-Demand SQLite FTS5 + sqlite-vec (vec0) Export"]
+    V --> I["Hybrid Index (Streaming BM25 + 128-Dim Semantic Vector RRF)"]
+    I --> S["1-Command Full Export (memories.json + SQLite FTS5 / sqlite-vec)"]
     I --> Q["Loopback-Only AI Q&A (Ollama 127.0.0.1 / WebLLM WebGPU / Offline Extractive)"]
     Q --> U["Apple-Minimalist Timeline & Memory Studio (Tauri v2 + React 19)"]
 ```
 
 ---
 
-## Privacy First
+## Privacy First & Security Model
 
-Every security decision fixes Microsoft Recall's exact failure modes at the architecture layer:
+Every security decision fixes Microsoft Recall's exact failure modes at the architecture layer — see **[SECURITY.md](SECURITY.md)** for the full binary specification, threat model, and open invitation for independent security audits:
 
-- **Encrypted at Rest (Argon2id + AES-256-GCM with Header AAD):** Plaintext SQLite Recall databases are never written to disk. Every record (`screen_ocr`, `document`, `code_diff`, `git_commit`, `browser_bookmark`, `terminal_cmd`, `meeting_transcript`) is sealed inside a single atomic `.smem` file using OWASP Argon2id key derivation (`m=19456 KiB, t=2, p=1`), fresh cryptographically random 96-bit nonces on every commit, 48-byte binary header AAD binding (`sovereign-memory:v1`), atomic `temp -> fsync -> rename` persistence, and volatile RAM key wiping (`zero_bytes()`) on lock or drop.
-- **Automatic Sensitive-App and Private-Window Blocklist (`privacy.rs`):** Drops captures from `Incognito`, `InPrivate`, `Private Browsing`, `1Password`, `Bitwarden`, `KeePass`, `KeePassXC`, `Keychain`, `vault-zero`, and custom user regex exclusions **before** OCR or indexing ever touches RAM.
-- **Pre-Index PII and Secret Scrubber (`privacy.rs`):** Validates and strips ISO/IEC 7812 Luhn payment cards, US SSNs, `Bearer` and JWT tokens, URL credentials, and `password=` assignments before writing anything to the encrypted index.
-- **1-Click Panic Pause and Instant Forget:** Run `sovereign-memory forget --minutes 30` (or click **Forget Last 30m** in the Privacy Shield sidebar) to purge recent records from RAM and atomically re-encrypt `vault.smem` with a fresh nonce.
-- **Strict Loopback Enforcement (`0 bytes sent to cloud`):** Both the HTTP daemon (`127.0.0.1:8742`) and the pure-Rust Ollama HTTP/1.1 client (`127.0.0.1:11434`) enforce hard loopback address guards. Non-loopback bind addresses and external AI endpoints are rejected by design.
-- **Explicit Opt-In Consent for Audio:** Meeting transcript ingestion (`.vtt`, `.srt`, `.txt`) is disabled by default and requires explicit `--audio-consent` or UI opt-in confirmation.
+- **Encrypted at Rest (Argon2id + AES-256-GCM with Header AAD):** Plaintext SQLite Recall databases are never written to disk. Every record is sealed inside an atomic `.smem` file using OWASP Argon2id (`m=19456 KiB, t=2, p=1`), fresh 96-bit nonces on every commit, 48-byte binary header AAD (`sovereign-memory:v1`), atomic `temp -> fsync -> rename`, master passphrase rotation (`rotate-key`), and volatile RAM key wiping (`zero_bytes()`).
+- **Pre-Capture Active-Window Exclusion (`capture.rs`, `privacy.rs`):** Inspects the foreground window title **before capturing any pixel** and drops `Incognito`, `InPrivate`, `Private Browsing`, `Tor Browser`, `1Password`, `Bitwarden`, `KeePass`, `KeePassXC`, `Keychain`, `LastPass`, `Dashlane`, `Proton Pass`, `vault-zero`, and custom user regex exclusions.
+- **Pre-Index PII and Secret Scrubber (`privacy.rs`):** Validates and strips ISO/IEC 7812 Luhn payment cards, US SSNs, `Bearer` and JWT tokens, URL credentials, and `password=` assignments before encryption.
+- **1-Click Panic Forget:** Run `sovereign-memory forget --minutes 30` (or click **Forget Last 30m** in Memory Studio) to purge recent records from RAM and atomically re-encrypt `vault.smem` with a fresh nonce.
+- **Strict Loopback Enforcement (`0 bytes sent to cloud`):** Both the HTTP daemon (`127.0.0.1:8742`) and the pure-Rust Ollama HTTP/1.1 client (`127.0.0.1:11434`) refuse non-loopback endpoints.
+- **Explicit Opt-In Consent for Audio:** Meeting transcript ingestion (`.vtt`, `.srt`, `.txt`) is disabled by default and requires `--audio-consent`.
 
 ---
 
@@ -64,14 +87,15 @@ Every security decision fixes Microsoft Recall's exact failure modes at the arch
 
 | Layer | Implementation | Module |
 | :--- | :--- | :--- |
-| Authenticated Vault Crypto | Pure-Rust Argon2id KDF + AES-256-GCM + Header AAD + volatile `zero_bytes()` | `crates/sovereign-core/src/crypto.rs` |
-| Pre-Index Privacy Firewall | Sensitive app/window blocklist + custom regex + Luhn/SSN/Bearer/password redactor | `crates/sovereign-core/src/privacy.rs` |
-| Perceptual Frame Dedup & OCR | 64-bit `dHash` (`9x8` grid) Hamming deduplicator (`<= 4` bits) + native OS capture + local Tesseract `--psm 6` | `crates/sovereign-core/src/capture.rs` |
-| Multi-Source Local Ingestors | Docs/code chunker with line anchors, `git log` history, Chrome/Firefox bookmarks JSON, `.zsh`/`.bash`/PowerShell history, opt-in VTT/SRT transcripts | `crates/sovereign-core/src/ingestors.rs` |
-| Hybrid Search & Temporal Parser | BM25 (`k1=1.5, b=0.75`) + 128-dim semantic vector RRF + natural UTC dates (`"last Tuesday"`, `"last week"`, `"today"`, `"last 3 days"`) | `crates/sovereign-core/src/index.rs` |
-| SQLite FTS5 + `sqlite-vec` Interop | On-demand exporter emitting `memories_fts USING fts5(...)` and `memories_vec USING vec0(memory_id INTEGER PRIMARY KEY, embedding float[128])` | `schema/sovereign_memory.sql` |
-| Grounded Local Q&A | Loopback-only Ollama HTTP/1.1 client with `[1] [2]` provenance + zero-failure deterministic offline extractive fallback | `crates/sovereign-core/src/ai_qa.rs` |
-| Desktop & Web Control Panel | Tauri v2 native IPC bridge + React 19 / TypeScript Apple-minimalist Light/Dark Memory Studio with `Cmd/Ctrl+K` search and time-travel scrubber | `src-tauri/` + `ui/` |
+| Authenticated Vault Crypto | Pure-Rust Argon2id + AES-256-GCM + Header AAD + `rotate_passphrase()` + volatile `zero_bytes()` | `crates/sovereign-core/src/crypto.rs`, `vault.rs` |
+| Pre-Capture Privacy Firewall | Foreground window check before capture + app/window blocklist + custom regex + Luhn/SSN/Bearer/password redactor | `crates/sovereign-core/src/privacy.rs` |
+| Continuous Capture & Dedup | `start` daemon loop with Ctrl+C shutdown, OS active-window detection, 64-bit `dHash` dedup (`<= 4` bits), local Tesseract OCR | `crates/sovereign-core/src/capture.rs` |
+| Multi-Source Local Ingestors | Docs/code chunker + pure-Rust `.pdf` `BT..ET` text extractor (`Tj`/`TJ`), `git log` history, Chrome/Firefox bookmarks, `.zsh`/`.bash`/PowerShell history, opt-in VTT/SRT | `crates/sovereign-core/src/ingestors.rs` |
+| Hybrid Search & Temporal Parser | Streaming BM25 (`k1=1.5, b=0.75`) + 128-dim semantic vector RRF + natural UTC dates (`"last Tuesday"`, `"last week"`, `"today"`, `"last 3 days"`) | `crates/sovereign-core/src/index.rs` |
+| Portable Data Export | 1-command `export` emitting `memories.json` + `sovereign_memory.sql` (SQLite FTS5 + `sqlite-vec` `vec0`) | `crates/sovereign-core/src/vault.rs`, `schema/sovereign_memory.sql` |
+| Built-In Benchmark Suite | Reproducible `bench --memories 5000 [--json]` measuring indexing, 100 hybrid queries, encrypt/decrypt, and disk size | `crates/sovereign-core/src/bench.rs` |
+| Grounded Local Q&A | Loopback-only Ollama HTTP/1.1 client with `[1] [2]` citations + zero-failure deterministic offline extractive fallback | `crates/sovereign-core/src/ai_qa.rs` |
+| Desktop & Web Control Panel | Tauri v2 native IPC bridge + React 19 / TypeScript Apple-minimalist Light/Dark Memory Studio (`Cmd/Ctrl+K` search + time-travel scrubber) | `src-tauri/` + `ui/` |
 
 ---
 
@@ -84,12 +108,10 @@ npx create-sovereign-memory --dry-run
 npx create-sovereign-memory
 ```
 
-This creates `~/.sovereign-memory/config.json` with default privacy exclusions, `audio_consent_granted: false`, `dhash_threshold: 4`, and strict loopback settings.
-
 ### 2. Install or Build the Single Rust Binary
 
 #### Windows (Prebuilt Binary or Source)
-Download `sovereign-memory-windows-amd64.exe` from the [v1.0.0 GitHub Release](https://github.com/xity4uu-a11y/sovereign-memory/releases/tag/v1.0.0) and verify `SHA256SUMS.txt`, or compile from source:
+Download `sovereign-memory-windows-amd64.exe` from the [v1.1.0 GitHub Release](https://github.com/xity4uu-a11y/sovereign-memory/releases/tag/v1.1.0) and verify `SHA256SUMS.txt`, or compile from source:
 
 ```powershell
 git clone https://github.com/xity4uu-a11y/sovereign-memory.git
@@ -112,8 +134,8 @@ Optional local OCR dependency: install `tesseract` (`brew install tesseract`, `s
 #### Docker (100% Loopback Container)
 
 ```bash
-docker build -t sovereign-memory:1.0.0 .
-docker run --rm -p 127.0.0.1:8742:8742 sovereign-memory:1.0.0
+docker build -t sovereign-memory:1.1.0 .
+docker run --rm -p 127.0.0.1:8742:8742 sovereign-memory:1.1.0
 ```
 
 ---
@@ -121,36 +143,43 @@ docker run --rm -p 127.0.0.1:8742:8742 sovereign-memory:1.0.0
 ## CLI Usage
 
 ```bash
-# 1. Initialize an Argon2id + AES-256-GCM encrypted vault (optional 24 demo memories)
 export SOVEREIGN_MEMORY_PASSPHRASE="your-strong-local-passphrase"
+
+# 1. Initialize an Argon2id + AES-256-GCM encrypted vault (optional 24 demo memories)
 sovereign-memory init --seed-demo
 
-# 2. Ingest local docs, code, git history, bookmarks, or terminal history
+# 2. Start continuous local capture daemon (pre-capture PrivacyGuard + dHash + OCR + Ctrl+C shutdown)
+sovereign-memory start --interval 5 --serve
+sovereign-memory start --interval 5 --max-frames 10
+
+# 3. Ingest local documents (.md, .txt, .pdf, code), git history, bookmarks, or shell history
 sovereign-memory ingest ./notes --type document
 sovereign-memory ingest-git ./my-rust-project --limit 100
 sovereign-memory ingest ~/.zsh_history --type terminal
-
-# 3. Opt-in meeting transcript ingestion (requires explicit --audio-consent)
 sovereign-memory ingest ./meetings/q4-review.vtt --type meeting --audio-consent
 
 # 4. Hybrid BM25 + 128-dim semantic search with natural-language dates
 sovereign-memory search "What was that Rust article I read last Tuesday about async?"
 
-# 5. Grounded natural-language Q&A (local Ollama 127.0.0.1:11434 + offline extractive fallback)
+# 5. Grounded local Q&A (loopback Ollama 127.0.0.1:11434 + offline extractive fallback)
 sovereign-memory ask "What did the meeting say about Q4 deadline?"
 sovereign-memory ask "Where did I save that Client X invoice note?" --offline
 
-# 6. Panic forget: erase the last 30 minutes and atomically re-encrypt vault.smem
+# 6. Rotate master passphrase (fresh Argon2id salt + AES-256-GCM nonce + atomic rewrite)
+sovereign-memory rotate-key --vault ~/.sovereign-memory/vault.smem --new-passphrase "your-next-strong-passphrase"
+
+# 7. Leave anytime with 100% of your data (writes memories.json + sovereign_memory.sql)
+sovereign-memory export --vault ~/.sovereign-memory/vault.smem --out ./my-exported-memories
+
+# 8. Panic forget: purge the last 30 minutes and atomically re-encrypt vault.smem
 sovereign-memory forget --minutes 30
 
-# 7. Export portable SQLite FTS5 + sqlite-vec (vec0) SQL snapshot on demand
-sovereign-memory export-sqlite --output ./snapshot.sql
-sovereign-memory export-sqlite --fts5-only --output ./snapshot_fts5.sql
+# 9. Run reproducible local performance benchmarks on your own CPU
+sovereign-memory bench --memories 5000
+sovereign-memory bench --memories 5000 --json
 
-# 8. Validate community plugin manifests against local-only privacy rules
+# 10. Validate community plugin manifests & launch standalone loopback Memory Studio daemon
 sovereign-memory validate-plugins --dir ./plugins
-
-# 9. Launch the loopback-only HTTP daemon + minimalist Memory Studio UI
 sovereign-memory serve --addr 127.0.0.1:8742 --seed-demo
 ```
 
@@ -164,7 +193,7 @@ npm install
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173` (automatically connects to `http://127.0.0.1:8742` when `sovereign-memory serve` is running, or launches an interactive local preview with zero cloud calls).
+Open `http://127.0.0.1:5173` (automatically connects to `http://127.0.0.1:8742` when `sovereign-memory serve` or `sovereign-memory start --serve` is running).
 
 For the native desktop bundle:
 
@@ -194,48 +223,14 @@ cargo tauri dev
 
 ---
 
-## Community Plugin Ecosystem (`plugins/`)
+## Community, Security Audits & Contributing
 
-Every plugin manifest is validated against `plugins/schema.json` and rejected unless `privacy.local_only == true`, `privacy.pii_scrub_required == true`, and `privacy.network_access` is strictly `"none"` or `"loopback_only"`.
+Sovereign Memory is actively welcoming contributors and co-maintainers across multi-language OCR packs (Arabic, Urdu, CJK, Devanagari, Cyrillic, European), native OS capture backends (Windows Graphics Capture, macOS ScreenCaptureKit, Linux Wayland PipeWire), read-only browser importers, encrypted peer-to-peer mobile sync, and independent cryptographic audits:
 
-- `plugins/tesseract-local-ocr.json` — Local CPU Tesseract LSTM OCR (`--psm 6`)
-- `plugins/paddleocr-gpu-adapter.json` — Local GPU/ONNX PaddleOCR adapter for code editors
-- `plugins/ollama-llama3-recall-qa.json` — Loopback-only Ollama Llama 3.2 grounded Q&A
-- `plugins/git-code-evolution-parser.json` — Local Git commit and diff history indexer
-- `plugins/obsidian-vault-sync.json` — Local Obsidian markdown and frontmatter watcher
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) to add new OCR engines, local model adapters, or file parsers.
-
----
-
-## Repository Structure
-
-```text
-sovereign-memory/
-├── Cargo.toml                        # Pure-Rust workspace (excludes src-tauri)
-├── crates/sovereign-core/
-│   └── src/
-│       ├── crypto.rs                 # Argon2id + AES-256-GCM + AAD + zero_bytes()
-│       ├── privacy.rs                # App/window blocklist + Luhn/SSN/token scrubber
-│       ├── capture.rs                # 64-bit dHash dedup + native capture + Tesseract OCR
-│       ├── ingestors.rs              # Docs, Git, Bookmarks, Terminal, Opt-in VTT/SRT
-│       ├── index.rs                  # Hybrid BM25 + 128d Vector RRF + NL dates + SQLite export
-│       ├── vault.rs                  # Atomic encrypted .smem vault + forget_recent + 24 demos
-│       ├── ai_qa.rs                  # Loopback-only Ollama client + offline extractive fallback
-│       ├── plugins.rs                # Strict local-only plugin validator
-│       ├── server.rs                 # Axum 0.8 loopback daemon + fallback minimalist UI
-│       └── bin/sovereign-memory.rs   # Single-binary CLI
-├── src-tauri/                        # Tauri v2 desktop bridge & strict CSP config
-├── ui/                               # React 19 + TypeScript + Vite + Vitest Memory Studio
-├── plugins/                          # JSON Schema + 5 validated local-only community plugins
-├── schema/sovereign_memory.sql       # Portable SQLite FTS5 + sqlite-vec (vec0) schema
-├── bin/create-sovereign-memory.mjs   # Zero-dep 1-click Node initializer
-├── scripts/validate-plugins.mjs      # Zero-dep Node plugin validator
-├── assets/                           # Architectural banner + 15s animated demo SVG
-├── ci/ci.yml                         # Portable CI pipeline definition
-├── Dockerfile                        # Multi-stage local-only container build
-└── Makefile                          # Unified test, clippy, plugin, and UI commands
-```
+- Security policy, threat model & audit call: **[SECURITY.md](SECURITY.md)**
+- Contribution guide & co-maintainer path: **[CONTRIBUTING.md](CONTRIBUTING.md)**
+- Community Roadmap & `good first issue` board: **[GitHub Issues](https://github.com/xity4uu-a11y/sovereign-memory/issues)**
+- Open Q&A & RFCs: **[GitHub Discussions](https://github.com/xity4uu-a11y/sovereign-memory/discussions)**
 
 ---
 
