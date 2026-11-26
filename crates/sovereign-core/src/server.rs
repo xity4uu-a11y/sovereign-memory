@@ -6,8 +6,9 @@ use crate::models::{MemoryRecord, SourceType, VaultStats};
 use crate::plugins::load_and_validate_plugins;
 use crate::privacy::PrivacyConfig;
 use crate::vault::{Vault, VaultError};
-use axum::extract::{Query, State};
-use axum::http::{header, HeaderValue, Method, StatusCode};
+use axum::extract::{DefaultBodyLimit, Query, Request, State};
+use axum::http::{header, HeaderName, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -49,16 +50,76 @@ pub fn ensure_loopback_addr(addr: SocketAddr) -> Result<SocketAddr, String> {
     Ok(addr)
 }
 
+/// Strictly validates that a CORS `Origin` header belongs to a local loopback or Tauri desktop origin.
+/// Rejects subdomain spoofing attacks such as `http://localhost.attacker.com` or `http://127.0.0.1.evil.tld`.
+pub fn is_allowed_local_origin(origin: &str) -> bool {
+    let Some((scheme, rest)) = origin.split_once("://") else {
+        return false;
+    };
+    if rest.is_empty() || rest.contains('/') || rest.contains('@') || rest.contains('?') {
+        return false;
+    }
+    match scheme {
+        "tauri" => rest == "localhost",
+        "http" | "https" => {
+            let (host, port_opt) = if let Some(after_bracket) = rest.strip_prefix('[') {
+                let Some((ipv6, tail)) = after_bracket.split_once(']') else {
+                    return false;
+                };
+                if tail.is_empty() {
+                    (ipv6, None)
+                } else if let Some(p) = tail.strip_prefix(':') {
+                    (ipv6, Some(p))
+                } else {
+                    return false;
+                }
+            } else if let Some((h, p)) = rest.split_once(':') {
+                (h, Some(p))
+            } else {
+                (rest, None)
+            };
+
+            if let Some(p) = port_opt {
+                if p.is_empty() || p.parse::<u16>().is_err() {
+                    return false;
+                }
+            }
+
+            matches!(host, "127.0.0.1" | "localhost" | "::1" | "tauri.localhost")
+        }
+        _ => false,
+    }
+}
+
+async fn security_headers_middleware(req: Request, next: Next) -> Response {
+    let mut res = next.run(req).await;
+    let headers = res.headers_mut();
+    headers.insert(
+        HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        HeaderName::from_static("x-frame-options"),
+        HeaderValue::from_static("DENY"),
+    );
+    headers.insert(
+        HeaderName::from_static("referrer-policy"),
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        HeaderName::from_static("content-security-policy"),
+        HeaderValue::from_static(
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'",
+        ),
+    );
+    res
+}
+
 /// Builds the Axum 0.8 REST API router + built-in minimalist fallback HTML interface.
 pub fn build_router(state: AppState) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _| {
-            origin.to_str().is_ok_and(|o| {
-                o.starts_with("http://127.0.0.1")
-                    || o.starts_with("http://localhost")
-                    || o.starts_with("tauri://")
-                    || o.starts_with("http://tauri.localhost")
-            })
+            origin.to_str().is_ok_and(is_allowed_local_origin)
         }))
         .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
         .allow_headers([header::CONTENT_TYPE, header::ACCEPT]);
@@ -77,6 +138,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/forget", post(api_forget))
         .route("/api/export/sqlite.sql", get(api_export_sqlite))
         .route("/api/plugins", get(api_plugins))
+        .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
+        .layer(middleware::from_fn(security_headers_middleware))
         .layer(cors)
         .with_state(state)
 }
@@ -670,7 +733,7 @@ const FALLBACK_STUDIO_HTML: &str = r#"<!doctype html>
         '<div class="item"><div><strong>[' + h.citation_index + '] ' + esc(h.record.title) + '</strong></div><div class="meta mono">score ' + h.score + ' · ' + esc(h.record.app_name) + ' · ' + esc(h.record.timestamp) + '</div><pre>' + esc(h.matched_snippet) + '</pre></div>'
       ).join('') || '<div class="item">No matches found.</div>';
     }
-    function esc(s) { return String(s || '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+    function esc(s) { return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
     refresh();
   </script>
 </body>
@@ -685,6 +748,21 @@ mod tests {
     use http_body_util::BodyExt;
     use tempfile::tempdir;
     use tower::ServiceExt;
+
+    #[test]
+    fn cors_origin_validator_rejects_subdomain_spoofing_and_allows_loopback() {
+        assert!(is_allowed_local_origin("http://127.0.0.1:8742"));
+        assert!(is_allowed_local_origin("http://localhost:5173"));
+        assert!(is_allowed_local_origin("http://[::1]:8742"));
+        assert!(is_allowed_local_origin("tauri://localhost"));
+        assert!(is_allowed_local_origin("http://tauri.localhost"));
+
+        assert!(!is_allowed_local_origin("http://localhost.attacker.com"));
+        assert!(!is_allowed_local_origin("http://127.0.0.1.evil.tld"));
+        assert!(!is_allowed_local_origin("http://localhost@evil.com"));
+        assert!(!is_allowed_local_origin("https://evil.example.com"));
+        assert!(!is_allowed_local_origin("tauri://evil.local"));
+    }
 
     #[test]
     fn loopback_bind_guard_rejects_wildcard_and_public_ips() {
